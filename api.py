@@ -18,7 +18,7 @@ from sqlalchemy.orm import sessionmaker
 
 load_dotenv()
 
-from backend.api.models import Base, Assessment, Finding, Resource, LogEvent, ComplianceStatus
+from backend.api.models import Base, Assessment, Finding, Resource, LogEvent, ComplianceStatus, AnomalyAlert
 from backend.api.routes import ir_bp
 
 app = Flask(
@@ -28,6 +28,29 @@ app = Flask(
 )
 CORS(app)
 app.register_blueprint(ir_bp)
+
+
+# ============================================================================
+# API KEY AUTHENTICATION
+# ============================================================================
+# Set CIRA_API_KEY in .env to enable authentication.
+# If the variable is not set (or empty), auth is disabled — useful for dev.
+# All /api/* routes require the header:  X-API-Key: <your-key>
+# The dashboard (/) and static files are always public.
+
+@app.before_request
+def require_api_key():
+    api_key = os.getenv('CIRA_API_KEY', '').strip()
+    if not api_key:
+        return  # auth disabled — no key configured
+    if not request.path.startswith('/api/'):
+        return  # dashboard and static files are always accessible
+    client_key = request.headers.get('X-API-Key', '')
+    if client_key != api_key:
+        return jsonify({
+            'error': 'Unauthorized',
+            'message': 'Provide a valid API key in the X-API-Key header',
+        }), 401
 
 # ============================================================================
 # DATABASE
@@ -178,6 +201,11 @@ def api_root():
             '/api/compliance/<framework>': 'Compliance status (CIS, GDPR, HIPAA, PCI-DSS)',
             '/api/logs': 'Logs (filters: source, severity, service, status, limit, offset)',
             '/api/logs/stats': 'Log statistics',
+            '/api/anomalies': 'Anomaly alerts (filter: status)',
+            '/api/anomalies/summary': 'Open alert counts by severity',
+            '/api/anomalies/run': 'POST — run detection rules against current logs',
+            '/api/anomalies/<id>/acknowledge': 'POST — acknowledge an alert',
+            '/api/anomalies/<id>/resolve': 'POST — resolve an alert',
             '/api/ir/status': 'Velociraptor connection status (Phase 3)',
             '/api/ir/deploy/<instance_id>': 'Deploy Velociraptor agent on EC2 instance',
             '/api/ir/hunt/<instance_id>': 'Run forensic hunt (quick/full/network/processes)',
@@ -407,7 +435,7 @@ def get_logs():
 
 
 @app.route('/api/logs/stats')
-def get_logs_stats():
+def get_logs_stats():  # noqa: E302
     try:
         session = get_db_session()
         from sqlalchemy import func
@@ -426,6 +454,123 @@ def get_logs_stats():
         return jsonify(stats), 200
     except Exception as e:
         return jsonify({'total': 0, 'by_source': {}, 'by_service': {}, 'by_severity': {}, 'by_status': {}}), 200
+
+
+# ============================================================================
+# ANOMALY DETECTION
+# ============================================================================
+
+def anomaly_to_dict(a: AnomalyAlert) -> dict:
+    return {
+        'id':          a.id,
+        'rule_id':     a.rule_id,
+        'rule_name':   a.rule_name,
+        'severity':    a.severity,
+        'description': a.description,
+        'evidence':    a.evidence or {},
+        'principal':   a.principal,
+        'resource_id': a.resource_id or '',
+        'status':      a.status,
+        'detected_at': a.detected_at.isoformat() if a.detected_at else None,
+        'resolved_at': a.resolved_at.isoformat() if a.resolved_at else None,
+    }
+
+
+@app.route('/api/anomalies')
+def list_anomalies():
+    """List anomaly alerts. ?status=open|acknowledged|resolved|all  ?limit=50"""
+    status = request.args.get('status', 'open')
+    limit  = int(request.args.get('limit', 50))
+    try:
+        session = get_db_session()
+        q = session.query(AnomalyAlert)
+        if status != 'all':
+            q = q.filter(AnomalyAlert.status == status)
+        alerts = q.order_by(desc(AnomalyAlert.detected_at)).limit(limit).all()
+        result = [anomaly_to_dict(a) for a in alerts]
+        session.close()
+        return jsonify({'total': len(result), 'status_filter': status, 'alerts': result}), 200
+    except Exception as e:
+        return jsonify({'total': 0, 'alerts': [], 'error': str(e)}), 200
+
+
+@app.route('/api/anomalies/summary')
+def anomaly_summary():
+    """Return count of open alerts grouped by severity."""
+    try:
+        from sqlalchemy import func as sqlfunc
+        session = get_db_session()
+        rows = (
+            session.query(AnomalyAlert.severity, sqlfunc.count(AnomalyAlert.id))
+            .filter(AnomalyAlert.status == 'open')
+            .group_by(AnomalyAlert.severity)
+            .all()
+        )
+        total = session.query(AnomalyAlert).filter(AnomalyAlert.status == 'open').count()
+        session.close()
+        by_sev = {sev: cnt for sev, cnt in rows}
+        return jsonify({
+            'total_open': total,
+            'critical':   by_sev.get('critical', 0),
+            'high':       by_sev.get('high',     0),
+            'medium':     by_sev.get('medium',   0),
+            'low':        by_sev.get('low',      0),
+        }), 200
+    except Exception as e:
+        return jsonify({'total_open': 0, 'critical': 0, 'high': 0, 'medium': 0, 'low': 0}), 200
+
+
+@app.route('/api/anomalies/run', methods=['POST'])
+def run_anomaly_detection():
+    """Trigger anomaly detection against current log_events. Returns count of new alerts."""
+    try:
+        from backend.connectors.aws.anomaly import AnomalyDetector
+        session  = get_db_session()
+        detector = AnomalyDetector(session=session)
+        new_count = detector.run_all()
+        summary   = detector.get_summary()
+        session.close()
+        return jsonify({
+            'success':    True,
+            'new_alerts': new_count,
+            'summary':    summary,
+            'message':    f'Detection complete — {new_count} new alert(s) found',
+        }), 200
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/api/anomalies/<alert_id>/acknowledge', methods=['POST'])
+def acknowledge_alert(alert_id):
+    try:
+        session = get_db_session()
+        alert = session.query(AnomalyAlert).filter_by(id=alert_id).first()
+        if not alert:
+            session.close()
+            return jsonify({'success': False, 'error': 'Alert not found'}), 404
+        alert.status = 'acknowledged'
+        session.commit()
+        session.close()
+        return jsonify({'success': True, 'alert_id': alert_id, 'status': 'acknowledged'}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/api/anomalies/<alert_id>/resolve', methods=['POST'])
+def resolve_alert(alert_id):
+    try:
+        session = get_db_session()
+        alert = session.query(AnomalyAlert).filter_by(id=alert_id).first()
+        if not alert:
+            session.close()
+            return jsonify({'success': False, 'error': 'Alert not found'}), 404
+        alert.status      = 'resolved'
+        alert.resolved_at = datetime.now(timezone.utc)
+        session.commit()
+        session.close()
+        return jsonify({'success': True, 'alert_id': alert_id, 'status': 'resolved'}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 # ============================================================================

@@ -1,344 +1,1960 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>C.I.R.A Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>C.I.R.A — Cloud Incident Response Analyzer</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { 
-            font-family: 'Segoe UI', Arial, sans-serif;
-            background: #0f172a;
-            color: #e2e8f0;
-            padding: 2rem;
+        /* ── Reset & Base ─────────────────────────────────────────── */
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --bg:          #070d1a;
+            --bg-card:     #0d1526;
+            --bg-card2:    #111e35;
+            --border:      #1a2840;
+            --border-lit:  #1e3a5f;
+            --cyan:        #06b6d4;
+            --cyan-dim:    rgba(6,182,212,0.12);
+            --cyan-glow:   rgba(6,182,212,0.25);
+            --green:       #10b981;
+            --green-dim:   rgba(16,185,129,0.12);
+            --red:         #ef4444;
+            --red-dim:     rgba(239,68,68,0.12);
+            --orange:      #f97316;
+            --orange-dim:  rgba(249,115,22,0.12);
+            --yellow:      #f59e0b;
+            --yellow-dim:  rgba(245,158,11,0.12);
+            --indigo:      #6366f1;
+            --indigo-dim:  rgba(99,102,241,0.12);
+            --text:        #e2e8f0;
+            --text-muted:  #64748b;
+            --text-soft:   #94a3b8;
+            --sidebar-w:   240px;
+            --header-h:    64px;
+            --radius:      10px;
+            --radius-sm:   6px;
         }
-        .container { max-width: 1400px; margin: 0 auto; }
-        h1 { color: #06b6d4; margin-bottom: 1rem; font-size: 2.5rem; }
-        h2 { color: #06b6d4; margin-bottom: 1.5rem; }
-        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem; }
-        .stats {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-            gap: 1rem;
-            margin-bottom: 2rem;
+
+        html { scroll-behavior: smooth; }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            overflow-x: hidden;
         }
-        .stat {
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-left: 4px solid #06b6d4;
-            padding: 1.5rem;
-            border-radius: 6px;
-            transition: all 0.3s;
+
+        /* ── Sidebar ──────────────────────────────────────────────── */
+        .sidebar {
+            width: var(--sidebar-w);
+            min-height: 100vh;
+            background: var(--bg-card);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            position: fixed;
+            top: 0; left: 0;
+            z-index: 100;
+            transition: transform 0.3s ease;
         }
-        .stat:hover { 
-            transform: translateY(-2px);
-            border-color: #06b6d4;
-            box-shadow: 0 8px 16px rgba(6, 182, 212, 0.1);
+
+        .sidebar-logo {
+            padding: 1.5rem 1.25rem;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
         }
-        .stat-value { font-size: 2.5rem; font-weight: bold; color: #06b6d4; }
-        .stat-label { font-size: 0.9rem; color: #cbd5e1; margin-top: 0.5rem; }
-        .card { background: #1e293b; border: 1px solid #334155; padding: 2rem; border-radius: 6px; margin-bottom: 2rem; }
-        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-        th { background: #0f172a; padding: 1rem; text-align: left; border-bottom: 2px solid #334155; font-weight: bold; color: #06b6d4; }
-        td { padding: 0.75rem; border-bottom: 1px solid #334155; }
-        tr:hover { background: rgba(6, 182, 212, 0.05); }
-        .critical { color: #dc2626; font-weight: bold; }
-        .high { color: #f59e0b; }
-        .medium { color: #eab308; }
-        .low { color: #3b82f6; }
-        .pass { color: #10b981; }
-        .fail { color: #ef4444; }
-        .loading { text-align: center; padding: 3rem; font-size: 1.2rem; }
-        .error { color: #ef4444; background: rgba(239, 68, 68, 0.1); padding: 1rem; border-radius: 6px; border: 1px solid #ef4444; }
-        .btn { 
-            background: #06b6d4; 
-            color: white; 
-            border: none; 
-            padding: 0.7rem 1.5rem; 
-            border-radius: 4px; 
+
+        .logo-icon {
+            width: 36px; height: 36px;
+            background: linear-gradient(135deg, var(--cyan), #0284c7);
+            border-radius: 8px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.1rem; font-weight: 900; color: #fff;
+            flex-shrink: 0;
+            box-shadow: 0 0 16px var(--cyan-glow);
+        }
+
+        .logo-text { line-height: 1.2; }
+        .logo-text strong { font-size: 1rem; color: var(--text); letter-spacing: 0.05em; }
+        .logo-text small { font-size: 0.65rem; color: var(--text-muted); display: block; }
+
+        .sidebar-nav { padding: 1rem 0; flex: 1; }
+
+        .nav-section-label {
+            font-size: 0.65rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            padding: 0.75rem 1.25rem 0.4rem;
+        }
+
+        .nav-item {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 0.65rem 1.25rem;
             cursor: pointer;
+            border-left: 3px solid transparent;
+            transition: all 0.15s;
+            color: var(--text-soft);
+            font-size: 0.875rem;
+            user-select: none;
+        }
+
+        .nav-item:hover { background: var(--cyan-dim); color: var(--text); }
+
+        .nav-item.active {
+            background: var(--cyan-dim);
+            border-left-color: var(--cyan);
+            color: var(--cyan);
+            font-weight: 600;
+        }
+
+        .nav-icon { font-size: 1rem; width: 20px; text-align: center; }
+
+        .nav-badge {
+            margin-left: auto;
+            background: var(--red-dim);
+            color: var(--red);
+            border: 1px solid rgba(239,68,68,0.3);
+            font-size: 0.65rem;
+            font-weight: 700;
+            padding: 0.1rem 0.4rem;
+            border-radius: 10px;
+        }
+
+        .sidebar-footer {
+            padding: 1rem 1.25rem;
+            border-top: 1px solid var(--border);
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            line-height: 1.6;
+        }
+
+        .health-dot {
+            display: inline-block;
+            width: 7px; height: 7px;
+            border-radius: 50%;
+            background: var(--green);
+            margin-right: 0.35rem;
+            box-shadow: 0 0 6px var(--green);
+            animation: pulse-dot 2s infinite;
+        }
+
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; }
+            50%       { opacity: 0.4; }
+        }
+
+        /* ── Main Layout ──────────────────────────────────────────── */
+        .main {
+            margin-left: var(--sidebar-w);
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+
+        /* ── Top Header ───────────────────────────────────────────── */
+        .header {
+            height: var(--header-h);
+            background: var(--bg-card);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            padding: 0 2rem;
+            gap: 1rem;
+            position: sticky;
+            top: 0;
+            z-index: 50;
+        }
+
+        .header-title {
+            flex: 1;
             font-size: 1rem;
-            font-weight: 500;
-            transition: all 0.2s;
+            font-weight: 600;
+            color: var(--text);
         }
-        .btn:hover { 
-            background: #0891b2;
-            transform: scale(1.05);
+
+        .header-title span { color: var(--text-muted); font-weight: 400; font-size: 0.875rem; margin-left: 0.5rem; }
+
+        .header-badges { display: flex; align-items: center; gap: 0.75rem; }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.3rem 0.75rem;
+            border-radius: 20px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            border: 1px solid;
         }
-        .btn:active { transform: scale(0.95); }
-        code { 
-            background: #0f172a; 
-            padding: 0.2rem 0.5rem; 
-            border-radius: 3px; 
-            font-family: 'Monaco', 'Courier New', monospace;
-            color: #06b6d4;
+
+        .badge-cyan   { background: var(--cyan-dim);   color: var(--cyan);    border-color: rgba(6,182,212,0.3); }
+        .badge-green  { background: var(--green-dim);  color: var(--green);   border-color: rgba(16,185,129,0.3); }
+        .badge-red    { background: var(--red-dim);    color: var(--red);     border-color: rgba(239,68,68,0.3); }
+        .badge-orange { background: var(--orange-dim); color: var(--orange);  border-color: rgba(249,115,22,0.3); }
+        .badge-yellow { background: var(--yellow-dim); color: var(--yellow);  border-color: rgba(245,158,11,0.3); }
+        .badge-indigo { background: var(--indigo-dim); color: var(--indigo);  border-color: rgba(99,102,241,0.3); }
+        .badge-gray   { background: rgba(100,116,139,0.1); color: var(--text-soft); border-color: rgba(100,116,139,0.2); }
+
+        .clock { font-size: 0.8rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+        .btn {
+            display: inline-flex; align-items: center; gap: 0.4rem;
+            padding: 0.45rem 1rem;
+            background: var(--cyan);
+            color: #fff;
+            border: none; border-radius: var(--radius-sm);
+            font-size: 0.8rem; font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s;
         }
-        .resources-grid {
+        .btn:hover { background: #0891b2; transform: translateY(-1px); box-shadow: 0 4px 12px var(--cyan-glow); }
+        .btn:active { transform: translateY(0); }
+
+        .btn-ghost {
+            background: transparent;
+            color: var(--text-soft);
+            border: 1px solid var(--border);
+        }
+        .btn-ghost:hover { background: var(--bg-card2); color: var(--text); box-shadow: none; }
+
+        /* ── Page Content ─────────────────────────────────────────── */
+        .content { padding: 2rem; flex: 1; }
+
+        .section { display: none; }
+        .section.active { display: block; }
+
+        /* ── Stat Cards ───────────────────────────────────────────── */
+        .stats-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .stat-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 1.25rem 1.5rem;
+            position: relative;
+            overflow: hidden;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .stat-card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 2px;
+        }
+        .stat-card:hover { border-color: var(--border-lit); box-shadow: 0 4px 20px rgba(0,0,0,0.3); }
+
+        .stat-card.c-cyan::before   { background: var(--cyan); }
+        .stat-card.c-green::before  { background: var(--green); }
+        .stat-card.c-red::before    { background: var(--red); }
+        .stat-card.c-orange::before { background: var(--orange); }
+        .stat-card.c-yellow::before { background: var(--yellow); }
+        .stat-card.c-indigo::before { background: var(--indigo); }
+
+        .stat-icon { font-size: 1.4rem; margin-bottom: 0.75rem; opacity: 0.8; }
+        .stat-value {
+            font-size: 2rem; font-weight: 700; line-height: 1;
+            margin-bottom: 0.35rem;
+        }
+        .stat-card.c-cyan   .stat-value { color: var(--cyan); }
+        .stat-card.c-green  .stat-value { color: var(--green); }
+        .stat-card.c-red    .stat-value { color: var(--red); }
+        .stat-card.c-orange .stat-value { color: var(--orange); }
+        .stat-card.c-yellow .stat-value { color: var(--yellow); }
+        .stat-card.c-indigo .stat-value { color: var(--indigo); }
+
+        .stat-label { font-size: 0.8rem; color: var(--text-muted); }
+
+        /* ── Cards ────────────────────────────────────────────────── */
+        .card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            margin-bottom: 1.5rem;
+            overflow: hidden;
+        }
+
+        .card-header {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 1.25rem 1.5rem;
+            border-bottom: 1px solid var(--border);
             gap: 1rem;
         }
-        .resource-item {
-            background: #0f172a;
-            padding: 1rem;
-            border-radius: 6px;
-            text-align: center;
-            border: 1px solid #334155;
-            transition: all 0.3s;
+
+        .card-title { font-size: 0.9rem; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 0.5rem; }
+        .card-title .icon { color: var(--cyan); }
+        .card-subtitle { font-size: 0.78rem; color: var(--text-muted); }
+
+        .card-body { padding: 1.5rem; }
+
+        /* ── Charts Row ───────────────────────────────────────────── */
+        .charts-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 1.5rem;
+            margin-bottom: 1.5rem;
         }
-        .resource-item:hover {
-            border-color: #06b6d4;
-            transform: translateY(-2px);
+
+        .chart-wrap {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 1.25rem 1.5rem;
         }
-        .resource-count { font-size: 2rem; font-weight: bold; color: #06b6d4; }
-        .resource-label { font-size: 0.85rem; color: #cbd5e1; margin-top: 0.5rem; }
-        .status-badge {
-            display: inline-block;
-            padding: 0.25rem 0.75rem;
-            border-radius: 12px;
-            font-size: 0.8rem;
-            font-weight: 600;
+
+        .chart-title {
+            font-size: 0.82rem;
+            font-weight: 700;
+            color: var(--text-soft);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            margin-bottom: 1rem;
         }
-        footer {
-            text-align: center;
-            color: #cbd5e1;
-            font-size: 0.85rem;
-            margin-top: 3rem;
-            padding-top: 2rem;
-            border-top: 1px solid #334155;
-        }
-        @media (max-width: 768px) {
-            .header { flex-direction: column; align-items: flex-start; }
-            .container { padding: 1rem; }
-            .stats { grid-template-columns: 1fr; }
-        }
-        
-        #activity-container table {
-            width: 100%;
-            border-collapse: collapse;
-        }
-        
-        #activity-container th {
-            background: #0f172a;
-            color: #06b6d4;
-            font-weight: 600;
+
+        .chart-container { position: relative; height: 180px; }
+
+        /* ── Tables ───────────────────────────────────────────────── */
+        .table-wrap { overflow-x: auto; }
+
+        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+
+        thead th {
+            background: var(--bg);
+            padding: 0.85rem 1rem;
             text-align: left;
-            padding: 1rem;
-            border-bottom: 2px solid #334155;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.07em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            border-bottom: 1px solid var(--border);
+            white-space: nowrap;
         }
-        
-        #activity-container td {
+
+        tbody td {
+            padding: 0.85rem 1rem;
+            border-bottom: 1px solid var(--border);
+            vertical-align: middle;
+            color: var(--text-soft);
+        }
+
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover td { background: rgba(255,255,255,0.02); }
+
+        td strong { color: var(--text); }
+        td code {
+            background: var(--cyan-dim);
+            color: var(--cyan);
+            padding: 0.15rem 0.45rem;
+            border-radius: 4px;
+            font-family: 'Cascadia Code', 'Fira Code', 'Courier New', monospace;
+            font-size: 0.78rem;
+        }
+
+        /* ── Severity & Status Chips ──────────────────────────────── */
+        .chip {
+            display: inline-flex; align-items: center; gap: 0.3rem;
+            padding: 0.2rem 0.6rem;
+            border-radius: 20px;
+            font-size: 0.72rem; font-weight: 700;
+            white-space: nowrap;
+        }
+        .chip::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+
+        .chip-critical { background: rgba(239,68,68,0.15);   color: #f87171; border: 1px solid rgba(239,68,68,0.25); }
+        .chip-high     { background: rgba(249,115,22,0.15);  color: #fb923c; border: 1px solid rgba(249,115,22,0.25); }
+        .chip-medium   { background: rgba(245,158,11,0.15);  color: #fbbf24; border: 1px solid rgba(245,158,11,0.25); }
+        .chip-low      { background: rgba(99,102,241,0.15);  color: #a5b4fc; border: 1px solid rgba(99,102,241,0.25); }
+        .chip-info     { background: rgba(6,182,212,0.15);   color: #67e8f9; border: 1px solid rgba(6,182,212,0.25); }
+        .chip-pass     { background: rgba(16,185,129,0.15);  color: #34d399; border: 1px solid rgba(16,185,129,0.25); }
+        .chip-fail     { background: rgba(239,68,68,0.15);   color: #f87171; border: 1px solid rgba(239,68,68,0.25); }
+        .chip-success  { background: rgba(16,185,129,0.15);  color: #34d399; border: 1px solid rgba(16,185,129,0.25); }
+        .chip-failure  { background: rgba(239,68,68,0.15);   color: #f87171; border: 1px solid rgba(239,68,68,0.25); }
+        .chip-unknown  { background: rgba(100,116,139,0.15); color: #94a3b8; border: 1px solid rgba(100,116,139,0.25); }
+
+        /* ── Threat Score Bar ─────────────────────────────────────── */
+        .score-bar { display: flex; align-items: center; gap: 0.6rem; }
+        .score-track { flex: 1; height: 4px; background: var(--border); border-radius: 2px; min-width: 60px; }
+        .score-fill  { height: 100%; border-radius: 2px; transition: width 0.4s ease; }
+        .score-num   { font-size: 0.8rem; font-weight: 700; min-width: 32px; text-align: right; }
+
+        /* ── Filter Bar ───────────────────────────────────────────── */
+        .filter-bar {
+            display: flex; align-items: center; gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        .filter-btn {
+            padding: 0.35rem 0.85rem;
+            border-radius: 20px;
+            border: 1px solid var(--border);
+            background: transparent;
+            color: var(--text-muted);
+            font-size: 0.78rem; font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .filter-btn:hover { border-color: var(--cyan); color: var(--cyan); background: var(--cyan-dim); }
+        .filter-btn.active { border-color: var(--cyan); color: var(--cyan); background: var(--cyan-dim); }
+        .filter-btn.f-critical.active { border-color: #ef4444; color: #f87171; background: rgba(239,68,68,0.15); }
+        .filter-btn.f-high.active     { border-color: #f97316; color: #fb923c; background: rgba(249,115,22,0.15); }
+        .filter-btn.f-medium.active   { border-color: #f59e0b; color: #fbbf24; background: rgba(245,158,11,0.15); }
+        .filter-btn.f-low.active      { border-color: #6366f1; color: #a5b4fc; background: rgba(99,102,241,0.15); }
+        .filter-btn.f-pass.active     { border-color: #10b981; color: #34d399; background: rgba(16,185,129,0.15); }
+        .filter-btn.f-fail.active     { border-color: #ef4444; color: #f87171; background: rgba(239,68,68,0.15); }
+
+        .search-input {
+            margin-left: auto;
+            padding: 0.35rem 0.85rem;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            color: var(--text);
+            font-size: 0.8rem;
+            outline: none;
+            width: 220px;
+            transition: border-color 0.15s;
+        }
+        .search-input::placeholder { color: var(--text-muted); }
+        .search-input:focus { border-color: var(--cyan); }
+
+        /* ── Resource Grid ────────────────────────────────────────── */
+        .resource-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+            gap: 1rem;
+        }
+
+        .resource-card {
+            background: var(--bg-card2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 1.25rem 1rem;
+            text-align: center;
+            transition: all 0.2s;
+            cursor: default;
+        }
+        .resource-card:hover {
+            border-color: var(--cyan);
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(6,182,212,0.1);
+        }
+        .resource-icon { font-size: 1.8rem; margin-bottom: 0.5rem; }
+        .resource-count { font-size: 1.8rem; font-weight: 700; color: var(--cyan); line-height: 1; }
+        .resource-label { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.4rem; }
+
+        /* ── Compliance Bars ──────────────────────────────────────── */
+        .compliance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+
+        .compliance-item {
+            background: var(--bg-card2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 1.25rem 1.5rem;
+        }
+
+        .compliance-header {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 0.75rem;
+        }
+        .compliance-name { font-weight: 700; font-size: 0.9rem; }
+        .compliance-pct  { font-size: 1.1rem; font-weight: 700; }
+
+        .compliance-track {
+            height: 6px;
+            background: var(--border);
+            border-radius: 3px;
+            overflow: hidden;
+            margin-bottom: 0.5rem;
+        }
+        .compliance-fill { height: 100%; border-radius: 3px; transition: width 0.6s ease; }
+
+        .compliance-meta { font-size: 0.75rem; color: var(--text-muted); display: flex; gap: 1rem; }
+        .compliance-meta span { display: flex; align-items: center; gap: 0.3rem; }
+
+        /* ── Empty / Loading State ────────────────────────────────── */
+        .empty-state {
+            text-align: center;
+            padding: 3rem;
+            color: var(--text-muted);
+        }
+        .empty-state .empty-icon { font-size: 2.5rem; margin-bottom: 0.75rem; opacity: 0.4; }
+        .empty-state p { font-size: 0.875rem; }
+        .empty-state code { font-size: 0.78rem; }
+
+        .loading-row td { text-align: center; color: var(--text-muted); padding: 2rem !important; }
+
+        /* ── Alert Banner ─────────────────────────────────────────── */
+        .alert {
+            display: flex; align-items: center; gap: 0.75rem;
+            padding: 0.9rem 1.25rem;
+            border-radius: var(--radius-sm);
+            font-size: 0.85rem;
+            margin-bottom: 1.5rem;
+            border-left: 3px solid;
+        }
+        .alert-warning { background: rgba(245,158,11,0.08); border-color: var(--yellow); color: var(--yellow); }
+        .alert-error   { background: rgba(239,68,68,0.08);  border-color: var(--red);    color: var(--red); }
+        .alert-info    { background: rgba(6,182,212,0.08);  border-color: var(--cyan);   color: var(--cyan); }
+
+        /* ── Divider ──────────────────────────────────────────────── */
+        .divider { border: none; border-top: 1px solid var(--border); margin: 1.5rem 0; }
+
+        /* ── Pagination ───────────────────────────────────────────── */
+        .pagination { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; padding: 1rem 1.5rem; border-top: 1px solid var(--border); }
+        .pagination span { font-size: 0.8rem; color: var(--text-muted); }
+        .page-btn { padding: 0.3rem 0.65rem; border: 1px solid var(--border); background: transparent; color: var(--text-soft); border-radius: 4px; font-size: 0.8rem; cursor: pointer; transition: all 0.15s; }
+        .page-btn:hover:not(:disabled) { border-color: var(--cyan); color: var(--cyan); }
+        .page-btn:disabled { opacity: 0.4; cursor: default; }
+        .page-btn.active { background: var(--cyan); color: #fff; border-color: var(--cyan); }
+
+        /* ── Top Critical List ────────────────────────────────────── */
+        .critical-list { display: flex; flex-direction: column; gap: 0.5rem; }
+        .critical-item {
+            display: flex; align-items: center; gap: 0.75rem;
             padding: 0.75rem 1rem;
-            border-bottom: 1px solid #334155;
+            background: var(--bg-card2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            transition: border-color 0.15s;
         }
-        
-        #activity-container tr:hover {
-            background: rgba(6, 182, 212, 0.05);
+        .critical-item:hover { border-color: var(--border-lit); }
+        .critical-item-score {
+            font-size: 0.85rem; font-weight: 800;
+            min-width: 36px; text-align: center;
         }
+        .critical-item-body { flex: 1; min-width: 0; }
+        .critical-item-title { font-size: 0.83rem; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .critical-item-sub   { font-size: 0.72rem; color: var(--text-muted); margin-top: 0.15rem; }
+
+        /* ── Scrollbar ────────────────────────────────────────────── */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--border-lit); }
+
+        /* ── Responsive ───────────────────────────────────────────── */
+        @media (max-width: 900px) {
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.open { transform: translateX(0); }
+            .main { margin-left: 0; }
+            .charts-row { grid-template-columns: 1fr; }
+            .compliance-grid { grid-template-columns: 1fr; }
+            .header-title span { display: none; }
+        }
+
+        @media (max-width: 600px) {
+            .stats-grid { grid-template-columns: 1fr 1fr; }
+            .search-input { width: 100%; margin-left: 0; }
+        }
+
+        /* ── Fade-in Animation ────────────────────────────────────── */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        .section.active { animation: fadeIn 0.25s ease; }
     </style>
 </head>
 <body>
-    <div class="container">
-        <div class="header">
-            <h1>C.I.R.A AWS Security Assessment Dashboard</h1>
-            <button class="btn" onclick="location.reload()">Refresh</button>
+
+<!-- ════════════════════════════════════════════════════
+     SIDEBAR
+═══════════════════════════════════════════════════════ -->
+<aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+        <div class="logo-icon">C</div>
+        <div class="logo-text">
+            <strong>C.I.R.A</strong>
+            <small>Cloud Incident Response</small>
         </div>
-        
-        {% if data %}
-            <!-- STATS FROM SERVER -->
-            <div class="stats">
-                <div class="stat">
+    </div>
+
+    <nav class="sidebar-nav">
+        <div class="nav-section-label">Dashboard</div>
+        <div class="nav-item active" data-section="overview" onclick="showSection('overview', this)">
+            <span class="nav-icon">⬡</span> Overview
+        </div>
+        <div class="nav-item" data-section="findings" onclick="showSection('findings', this)">
+            <span class="nav-icon">⚠</span> Findings
+            <span class="nav-badge" id="critical-badge">—</span>
+        </div>
+        <div class="nav-item" data-section="resources" onclick="showSection('resources', this)">
+            <span class="nav-icon">◈</span> Resources
+        </div>
+
+        <div class="nav-section-label" style="margin-top:0.5rem;">Response</div>
+        <div class="nav-item" data-section="incidents" onclick="showSection('incidents', this)">
+            <span class="nav-icon">🛡</span> IR Incidents
+            <span class="nav-badge" id="ir-badge" style="display:none;">!</span>
+        </div>
+        <div class="nav-section-label" style="margin-top:0.5rem;">Analysis</div>
+        <div class="nav-item" data-section="anomalies" onclick="showSection('anomalies', this)">
+            <span class="nav-icon">⚡</span> Anomalies
+            <span class="nav-badge" id="anomaly-badge" style="display:none;">!</span>
+        </div>
+        <div class="nav-item" data-section="logs" onclick="showSection('logs', this)">
+            <span class="nav-icon">≡</span> Activity Logs
+        </div>
+        <div class="nav-item" data-section="compliance" onclick="showSection('compliance', this)">
+            <span class="nav-icon">✓</span> Compliance
+        </div>
+    </nav>
+
+    <div class="sidebar-footer">
+        <div><span class="health-dot" id="health-dot"></span><span id="health-label">Connecting…</span></div>
+        <div style="margin-top:0.4rem; color: var(--text-muted);">
+            {% if data %}
+                {{ data.environment|upper if data.environment else 'N/A' }} &nbsp;·&nbsp; {{ data.region if data.region else 'N/A' }}
+            {% endif %}
+        </div>
+        <div style="margin-top:0.3rem; font-size:0.65rem;">Phase 1 · Phase 2 · Phase 3</div>
+    </div>
+</aside>
+
+
+<!-- ════════════════════════════════════════════════════
+     MAIN
+═══════════════════════════════════════════════════════ -->
+<div class="main">
+
+    <!-- Header -->
+    <header class="header">
+        <div class="header-title">
+            Security Dashboard
+            <span>Last updated: <span id="last-updated">—</span></span>
+        </div>
+        <div class="header-badges">
+            {% if data %}
+                <span class="badge badge-cyan">
+                    AWS / {{ data.region if data.region else 'Unknown' }}
+                </span>
+                {% if data.account_id %}
+                    <span class="badge badge-gray">{{ data.account_id }}</span>
+                {% endif %}
+            {% endif %}
+            <span class="clock" id="clock">—</span>
+            <button class="btn" onclick="location.reload()">⟳ Refresh</button>
+        </div>
+    </header>
+
+    <div class="content">
+
+        {% if not data %}
+        <!-- ── No Data State ── -->
+        <div class="alert alert-warning">
+            ⚠ No assessment data found. Run the scanner first: <code>python aws_cspm_scanner.py</code>
+        </div>
+
+        {% else %}
+
+        <!-- ═══════════════════════════════════════════════════
+             SECTION: OVERVIEW
+        ════════════════════════════════════════════════════ -->
+        <section class="section active" id="section-overview">
+
+            <!-- Stat Cards -->
+            <div class="stats-grid">
+                <div class="stat-card c-cyan">
+                    <div class="stat-icon">⬡</div>
                     <div class="stat-value">{{ data.summary.total_checks }}</div>
                     <div class="stat-label">Total Checks</div>
                 </div>
-                <div class="stat">
-                    <div class="stat-value" style="color: #10b981;">{{ data.summary.passed }}</div>
+                <div class="stat-card c-green">
+                    <div class="stat-icon">✓</div>
+                    <div class="stat-value">{{ data.summary.passed }}</div>
                     <div class="stat-label">Passed</div>
                 </div>
-                <div class="stat">
-                    <div class="stat-value" style="color: #ef4444;">{{ data.summary.failed }}</div>
+                <div class="stat-card c-red">
+                    <div class="stat-icon">✗</div>
+                    <div class="stat-value">{{ data.summary.failed }}</div>
                     <div class="stat-label">Failed</div>
                 </div>
-                <div class="stat">
+                <div class="stat-card c-cyan">
+                    <div class="stat-icon">◎</div>
                     <div class="stat-value">{{ data.summary.pass_rate }}</div>
                     <div class="stat-label">Pass Rate</div>
                 </div>
-                <div class="stat">
-                    <div class="stat-value" style="color: #dc2626;">{{ data.summary.severity.critical }}</div>
-                    <div class="stat-label">Critical Findings</div>
+                <div class="stat-card c-red">
+                    <div class="stat-icon">⬆</div>
+                    <div class="stat-value">{{ data.summary.severity.critical }}</div>
+                    <div class="stat-label">Critical</div>
                 </div>
-                <div class="stat">
-                    <div class="stat-value" style="color: #f59e0b;">{{ data.summary.severity.high }}</div>
-                    <div class="stat-label">High Findings</div>
+                <div class="stat-card c-orange">
+                    <div class="stat-icon">▲</div>
+                    <div class="stat-value">{{ data.summary.severity.high }}</div>
+                    <div class="stat-label">High</div>
+                </div>
+                <div class="stat-card c-yellow">
+                    <div class="stat-icon">◆</div>
+                    <div class="stat-value">{{ data.summary.severity.medium }}</div>
+                    <div class="stat-label">Medium</div>
+                </div>
+                <div class="stat-card c-indigo">
+                    <div class="stat-icon">▼</div>
+                    <div class="stat-value">{{ data.summary.severity.low }}</div>
+                    <div class="stat-label">Low</div>
                 </div>
             </div>
 
-            <!-- FINDINGS TABLE -->
+            <!-- Charts Row -->
+            <div class="charts-row">
+                <div class="chart-wrap">
+                    <div class="chart-title">Severity Distribution</div>
+                    <div class="chart-container">
+                        <canvas id="severityChart"></canvas>
+                    </div>
+                </div>
+                <div class="chart-wrap">
+                    <div class="chart-title">Pass / Fail</div>
+                    <div class="chart-container">
+                        <canvas id="passFailChart"></canvas>
+                    </div>
+                </div>
+                <div class="chart-wrap">
+                    <div class="chart-title">Findings by Service</div>
+                    <div class="chart-container">
+                        <canvas id="serviceChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Top Critical Findings -->
             <div class="card">
-                <h2>Security Findings ({{ data.findings|length }})</h2>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Check ID</th>
-                            <th>Title</th>
-                            <th>Service</th>
-                            <th>Severity</th>
-                            <th>Status</th>
-                            <th>Threat Score</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for finding in data.findings %}
-                        <tr>
-                            <td><code>{{ finding.check_id }}</code></td>
-                            <td><strong>{{ finding.check_title }}</strong></td>
-                            <td>{{ finding.service|upper }}</td>
-                            <td>
-                                <span class="status-badge {{ finding.severity|lower }}" style="background: 
-                                    {% if finding.severity == 'CRITICAL' %}rgba(220, 38, 38, 0.2); color: #dc2626;
-                                    {% elif finding.severity == 'HIGH' %}rgba(245, 158, 11, 0.2); color: #f59e0b;
-                                    {% elif finding.severity == 'MEDIUM' %}rgba(234, 179, 8, 0.2); color: #eab308;
-                                    {% else %}rgba(59, 130, 246, 0.2); color: #3b82f6;
-                                    {% endif %}">
-                                    {{ finding.severity }}
-                                </span>
-                            </td>
-                            <td>
-                                <span class="status-badge" style="background: 
-                                    {% if finding.status == 'PASS' %}rgba(16, 185, 129, 0.2); color: #10b981;
-                                    {% else %}rgba(239, 68, 68, 0.2); color: #ef4444;
-                                    {% endif %}">
-                                    {{ finding.status }}
-                                </span>
-                            </td>
-                            <td><strong>{{ finding.threat_score }}/100</strong></td>
-                        </tr>
+                <div class="card-header">
+                    <div>
+                        <div class="card-title"><span class="icon">⚠</span> Top Critical Findings</div>
+                        <div class="card-subtitle">Highest threat score issues requiring immediate attention</div>
+                    </div>
+                    <button class="btn btn-ghost" onclick="showSection('findings', document.querySelector('[data-section=findings]'))">View All →</button>
+                </div>
+                <div class="card-body">
+                    <div class="critical-list" id="top-critical-list">
+                        {% for finding in data.findings | sort(attribute='threat_score', reverse=True) %}
+                            {% if loop.index <= 5 %}
+                            <div class="critical-item">
+                                <div class="critical-item-score" style="color:
+                                    {% if finding.severity == 'CRITICAL' %}#f87171
+                                    {% elif finding.severity == 'HIGH' %}#fb923c
+                                    {% elif finding.severity == 'MEDIUM' %}#fbbf24
+                                    {% else %}#a5b4fc{% endif %}">
+                                    {{ finding.threat_score }}
+                                </div>
+                                <div class="critical-item-body">
+                                    <div class="critical-item-title">{{ finding.check_title }}</div>
+                                    <div class="critical-item-sub">{{ finding.check_id }} &nbsp;·&nbsp; {{ finding.service|upper }}</div>
+                                </div>
+                                <span class="chip chip-{{ finding.severity|lower }}">{{ finding.severity }}</span>
+                                <span class="chip chip-{{ finding.status|lower }}">{{ finding.status }}</span>
+                            </div>
+                            {% endif %}
+                        {% else %}
+                            <div class="empty-state"><p>No findings available.</p></div>
                         {% endfor %}
-                    </tbody>
-                </table>
+                    </div>
+                </div>
             </div>
 
-            <!-- RESOURCES -->
+        </section>
+
+
+        <!-- ═══════════════════════════════════════════════════
+             SECTION: FINDINGS
+        ════════════════════════════════════════════════════ -->
+        <section class="section" id="section-findings">
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title"><span class="icon">⚠</span> Security Findings</div>
+                        <div class="card-subtitle">{{ data.findings|length }} total findings · sorted by threat score</div>
+                    </div>
+                </div>
+
+                <!-- Filter Bar -->
+                <div style="padding: 1rem 1.5rem; border-bottom: 1px solid var(--border);">
+                    <div class="filter-bar">
+                        <button class="filter-btn active" onclick="filterFindings('ALL', this)">All</button>
+                        <button class="filter-btn f-critical" onclick="filterFindings('CRITICAL', this)">Critical</button>
+                        <button class="filter-btn f-high"     onclick="filterFindings('HIGH', this)">High</button>
+                        <button class="filter-btn f-medium"   onclick="filterFindings('MEDIUM', this)">Medium</button>
+                        <button class="filter-btn f-low"      onclick="filterFindings('LOW', this)">Low</button>
+                        <button class="filter-btn f-fail"     onclick="filterFindings('FAIL', this)">Failed</button>
+                        <button class="filter-btn f-pass"     onclick="filterFindings('PASS', this)">Passed</button>
+                        <input class="search-input" id="findings-search" placeholder="Search findings…" oninput="searchFindings(this.value)">
+                    </div>
+                </div>
+
+                <div class="table-wrap">
+                    <table id="findings-table">
+                        <thead>
+                            <tr>
+                                <th>Check ID</th>
+                                <th>Title</th>
+                                <th>Service</th>
+                                <th>Severity</th>
+                                <th>Status</th>
+                                <th>Threat Score</th>
+                                <th>Frameworks</th>
+                            </tr>
+                        </thead>
+                        <tbody id="findings-tbody">
+                            {% for finding in data.findings | sort(attribute='threat_score', reverse=True) %}
+                            <tr class="finding-row"
+                                data-severity="{{ finding.severity }}"
+                                data-status="{{ finding.status }}"
+                                data-search="{{ (finding.check_id + ' ' + finding.check_title + ' ' + finding.service)|lower }}">
+                                <td><code>{{ finding.check_id }}</code></td>
+                                <td>
+                                    <strong>{{ finding.check_title }}</strong>
+                                    {% if finding.description %}
+                                        <div style="font-size:0.72rem; color:var(--text-muted); margin-top:0.2rem; max-width:340px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                            {{ finding.description }}
+                                        </div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <span class="badge badge-gray" style="font-size:0.7rem; padding:0.2rem 0.5rem;">
+                                        {{ finding.service|upper }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <span class="chip chip-{{ finding.severity|lower }}">{{ finding.severity }}</span>
+                                </td>
+                                <td>
+                                    <span class="chip chip-{{ finding.status|lower }}">{{ finding.status }}</span>
+                                </td>
+                                <td>
+                                    <div class="score-bar">
+                                        <div class="score-track">
+                                            <div class="score-fill" style="width:{{ finding.threat_score }}%; background:
+                                                {% if finding.threat_score >= 80 %}#ef4444
+                                                {% elif finding.threat_score >= 60 %}#f97316
+                                                {% elif finding.threat_score >= 40 %}#f59e0b
+                                                {% else %}#6366f1{% endif %};">
+                                            </div>
+                                        </div>
+                                        <span class="score-num" style="color:
+                                            {% if finding.threat_score >= 80 %}#f87171
+                                            {% elif finding.threat_score >= 60 %}#fb923c
+                                            {% elif finding.threat_score >= 40 %}#fbbf24
+                                            {% else %}#a5b4fc{% endif %};">
+                                            {{ finding.threat_score }}
+                                        </span>
+                                    </div>
+                                </td>
+                                <td>
+                                    {% if finding.frameworks %}
+                                        {% for fw in finding.frameworks %}
+                                            <span class="badge badge-gray" style="font-size:0.65rem; padding:0.1rem 0.4rem; margin:0.1rem;">{{ fw }}</span>
+                                        {% endfor %}
+                                    {% else %}
+                                        <span style="color:var(--text-muted); font-size:0.75rem;">—</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="7" class="loading-row">No findings available.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+
+        <!-- ═══════════════════════════════════════════════════
+             SECTION: RESOURCES
+        ════════════════════════════════════════════════════ -->
+        <section class="section" id="section-resources">
             {% if data.resources %}
             <div class="card">
-                <h2>Discovered AWS Resources</h2>
-                <div class="resources-grid">
-                    <div class="resource-item">
-                        <div class="resource-count">{{ data.resources.ec2_instances|length }}</div>
-                        <div class="resource-label">EC2 Instances</div>
-                    </div>
-                    <div class="resource-item">
-                        <div class="resource-count">{{ data.resources.s3_buckets|length }}</div>
-                        <div class="resource-label">S3 Buckets</div>
-                    </div>
-                    <div class="resource-item">
-                        <div class="resource-count">{{ data.resources.iam_roles|length }}</div>
-                        <div class="resource-label">IAM Roles</div>
-                    </div>
-                    <div class="resource-item">
-                        <div class="resource-count">{{ data.resources.rds_databases|length }}</div>
-                        <div class="resource-label">RDS Databases</div>
-                    </div>
-                    <div class="resource-item">
-                        <div class="resource-count">{{ data.resources.elb_load_balancers|length }}</div>
-                        <div class="resource-label">Load Balancers</div>
+                <div class="card-header">
+                    <div>
+                        <div class="card-title"><span class="icon">◈</span> Discovered AWS Resources</div>
+                        <div class="card-subtitle">Inventory from latest assessment scan</div>
                     </div>
                 </div>
+                <div class="card-body">
+                    <div class="resource-grid">
+                        <div class="resource-card">
+                            <div class="resource-icon">⬡</div>
+                            <div class="resource-count">{{ data.resources.ec2_instances|length if data.resources.ec2_instances else 0 }}</div>
+                            <div class="resource-label">EC2 Instances</div>
+                        </div>
+                        <div class="resource-card">
+                            <div class="resource-icon">◈</div>
+                            <div class="resource-count">{{ data.resources.s3_buckets|length if data.resources.s3_buckets else 0 }}</div>
+                            <div class="resource-label">S3 Buckets</div>
+                        </div>
+                        <div class="resource-card">
+                            <div class="resource-icon">◉</div>
+                            <div class="resource-count">{{ data.resources.iam_roles|length if data.resources.iam_roles else 0 }}</div>
+                            <div class="resource-label">IAM Roles</div>
+                        </div>
+                        <div class="resource-card">
+                            <div class="resource-icon">▣</div>
+                            <div class="resource-count">{{ data.resources.rds_databases|length if data.resources.rds_databases else 0 }}</div>
+                            <div class="resource-label">RDS Databases</div>
+                        </div>
+                        <div class="resource-card">
+                            <div class="resource-icon">⇄</div>
+                            <div class="resource-count">{{ data.resources.elb_load_balancers|length if data.resources.elb_load_balancers else 0 }}</div>
+                            <div class="resource-label">Load Balancers</div>
+                        </div>
+                    </div>
+
+                    <!-- EC2 detail table if available -->
+                    {% if data.resources.ec2_instances and data.resources.ec2_instances|length > 0 %}
+                    <hr class="divider">
+                    <div class="card-title" style="margin-bottom:1rem;"><span class="icon">⬡</span> EC2 Instances</div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Instance ID</th>
+                                    <th>Type</th>
+                                    <th>State</th>
+                                    <th>Public IP</th>
+                                    <th>Private IP</th>
+                                    <th>Region</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for ec2 in data.resources.ec2_instances %}
+                                <tr>
+                                    <td><code>{{ ec2.instance_id if ec2.instance_id else ec2.id if ec2.id else '—' }}</code></td>
+                                    <td>{{ ec2.instance_type if ec2.instance_type else '—' }}</td>
+                                    <td>
+                                        {% set state = ec2.state if ec2.state else '—' %}
+                                        <span class="chip chip-{% if state == 'running' %}pass{% elif state == 'stopped' %}fail{% else %}unknown{% endif %}">
+                                            {{ state }}
+                                        </span>
+                                    </td>
+                                    <td>{{ ec2.public_ip if ec2.public_ip else '—' }}</td>
+                                    <td>{{ ec2.private_ip if ec2.private_ip else '—' }}</td>
+                                    <td>{{ ec2.region if ec2.region else '—' }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% endif %}
+
+                </div>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <div class="empty-icon">◈</div>
+                <p>No resource data available.</p>
+                <p style="margin-top:0.5rem;"><code>python aws_cspm_scanner.py</code></p>
             </div>
             {% endif %}
+        </section>
 
-            <!-- RECENT ACTIVITY WIDGET (PHASE 2) -->
+
+        <!-- ═══════════════════════════════════════════════════
+             SECTION: LOGS
+        ════════════════════════════════════════════════════ -->
+        <section class="section" id="section-logs">
             <div class="card">
-                <h2>Recent Activity - CloudTrail Logs (Phase 2)</h2>
-                <div id="activity-container" style="min-height: 200px;">
-                    <div class="loading">Loading recent activity...</div>
+                <div class="card-header">
+                    <div>
+                        <div class="card-title"><span class="icon">≡</span> CloudTrail Activity Logs</div>
+                        <div class="card-subtitle" id="logs-subtitle">Loading…</div>
+                    </div>
+                    <div style="display:flex; gap:0.5rem;">
+                        <button class="btn btn-ghost" onclick="loadLogs(0)">⟳ Reload</button>
+                    </div>
+                </div>
+
+                <div style="padding: 1rem 1.5rem; border-bottom: 1px solid var(--border);">
+                    <div class="filter-bar">
+                        <button class="filter-btn active" id="log-filter-ALL"      onclick="setLogFilter('ALL', this)">All</button>
+                        <button class="filter-btn f-critical" id="log-filter-critical" onclick="setLogFilter('critical', this)">Critical</button>
+                        <button class="filter-btn f-high"     id="log-filter-high"     onclick="setLogFilter('high', this)">High</button>
+                        <button class="filter-btn f-medium"   id="log-filter-medium"   onclick="setLogFilter('medium', this)">Medium</button>
+                        <button class="filter-btn f-low"      id="log-filter-low"      onclick="setLogFilter('low', this)">Low</button>
+                        <button class="filter-btn f-fail"     id="log-filter-failure"  onclick="setLogFilter('failure', this)">Failure</button>
+                    </div>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Service</th>
+                                <th>Action</th>
+                                <th>Principal</th>
+                                <th>Resource</th>
+                                <th>Severity</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="logs-tbody">
+                            <tr><td colspan="7" class="loading-row">Loading logs…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="pagination" id="logs-pagination" style="display:none;">
+                    <span id="logs-page-info"></span>
+                    <button class="page-btn" id="logs-prev" onclick="logsPage(-1)">← Prev</button>
+                    <button class="page-btn" id="logs-next" onclick="logsPage(+1)">Next →</button>
+                </div>
+            </div>
+        </section>
+
+
+        <!-- ═══════════════════════════════════════════════════
+             SECTION: COMPLIANCE
+        ════════════════════════════════════════════════════ -->
+        <section class="section" id="section-compliance">
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title"><span class="icon">✓</span> Compliance Frameworks</div>
+                        <div class="card-subtitle">Posture against industry standards</div>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="compliance-grid" id="compliance-grid">
+                        <!-- Filled by JS -->
+                        <div class="empty-state" style="grid-column:1/-1;"><p>Loading compliance data…</p></div>
+                    </div>
                 </div>
             </div>
 
-            <!-- TIMESTAMP -->
-            <footer>
-                <p>Assessment Timestamp: {{ data.timestamp }}</p>
-                <p>Environment: <strong>{{ data.environment|upper }}</strong> | Region: <strong>{{ data.region }}</strong></p>
-                <p style="margin-top: 1rem; font-size: 0.85rem; color: #94a3b8;">Phase 1: Security Assessment | Phase 2: Log Collection</p>
-            </footer>
-
-        {% else %}
-            <div class="error">
-                No assessment data available. Run the scanner first: <code>python aws_cspm_scanner.py</code>
+            <!-- Frameworks breakdown from findings -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title"><span class="icon">◎</span> Framework Coverage per Finding</div>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Check ID</th>
+                                <th>Title</th>
+                                <th>Status</th>
+                                <th>Frameworks</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for finding in data.findings if finding.frameworks %}
+                            <tr>
+                                <td><code>{{ finding.check_id }}</code></td>
+                                <td><strong>{{ finding.check_title }}</strong></td>
+                                <td><span class="chip chip-{{ finding.status|lower }}">{{ finding.status }}</span></td>
+                                <td>
+                                    {% for fw in finding.frameworks %}
+                                        <span class="badge badge-indigo" style="font-size:0.7rem; margin:0.1rem;">{{ fw }}</span>
+                                    {% endfor %}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="4" class="loading-row">No compliance data in findings.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
             </div>
-        {% endif %}
-    </div>
+        </section>
 
-    <script>
-        const API = 'http://localhost:5000/api';
+        <!-- ═══════════════════════════════════════════════════
+             SECTION: IR INCIDENTS
+        ════════════════════════════════════════════════════ -->
+        <section class="section" id="section-incidents">
 
-        // Load Recent Activity (Phase 2 Logs)
-        async function loadRecentActivity() {
-            try {
-                const res = await fetch(API + '/logs?source=cloudtrail&limit=10');
-                if (!res.ok) throw new Error('Logs API Error');
-                const data = await res.json();
+            <!-- Status bar -->
+            <div class="card" style="margin-bottom:1.5rem;">
+                <div class="card-body" style="display:flex; align-items:center; gap:1.5rem; flex-wrap:wrap; padding:1rem 1.5rem;">
+                    <div style="display:flex; align-items:center; gap:0.5rem;">
+                        <span style="font-size:0.8rem; color:var(--text-muted);">Velociraptor Server</span>
+                        <span id="velo-status-badge" class="badge badge-gray">Checking…</span>
+                    </div>
+                    <div style="font-size:0.78rem; color:var(--text-muted);" id="velo-server-url">—</div>
+                    <div style="margin-left:auto; font-size:0.75rem; color:var(--text-muted);">
+                        Set <code>VELOCIRAPTOR_URL</code> in <code>.env</code> for live mode — simulation mode active otherwise
+                    </div>
+                </div>
+            </div>
 
-                let html = '';
-                
-                if (data.total === 0) {
-                    html = '<div class="loading">No logs available yet. Run log collector to collect CloudTrail logs.</div>';
-                } else {
-                    // Display summary
-                    html += '<div style="margin-bottom: 1.5rem;">';
-                    html += `<p style="color: #cbd5e1; margin-bottom: 0.5rem;">Total CloudTrail Logs: <strong style="color: #06b6d4;">${data.total}</strong></p>`;
-                    html += '</div>';
+            <!-- New Incident trigger -->
+            <div class="card" style="margin-bottom:1.5rem;">
+                <div class="card-header">
+                    <div class="card-title"><span class="icon">🛡</span> Trigger Incident Response</div>
+                    <div class="card-subtitle">Deploy Velociraptor agent on an EC2 instance</div>
+                </div>
+                <div class="card-body" style="display:flex; gap:1rem; align-items:flex-end; flex-wrap:wrap;">
+                    <div style="flex:1; min-width:180px;">
+                        <label style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:0.4rem;">Instance ID</label>
+                        <input id="ir-instance-id" type="text" placeholder="i-0abc123456789def0"
+                            style="width:100%; padding:0.5rem 0.85rem; background:var(--bg); border:1px solid var(--border);
+                                   border-radius:var(--radius-sm); color:var(--text); font-size:0.85rem; outline:none;"
+                            onfocus="this.style.borderColor='var(--cyan)'" onblur="this.style.borderColor='var(--border)'">
+                    </div>
+                    <div style="flex:1; min-width:180px;">
+                        <label style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:0.4rem;">Finding ID (optional)</label>
+                        <input id="ir-finding-id" type="text" placeholder="AWS_EC2_001"
+                            style="width:100%; padding:0.5rem 0.85rem; background:var(--bg); border:1px solid var(--border);
+                                   border-radius:var(--radius-sm); color:var(--text); font-size:0.85rem; outline:none;"
+                            onfocus="this.style.borderColor='var(--cyan)'" onblur="this.style.borderColor='var(--border)'">
+                    </div>
+                    <div style="flex:1; min-width:180px;">
+                        <label style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:0.4rem;">Reason</label>
+                        <input id="ir-reason" type="text" placeholder="Critical finding triggered IR"
+                            style="width:100%; padding:0.5rem 0.85rem; background:var(--bg); border:1px solid var(--border);
+                                   border-radius:var(--radius-sm); color:var(--text); font-size:0.85rem; outline:none;"
+                            onfocus="this.style.borderColor='var(--cyan)'" onblur="this.style.borderColor='var(--border)'">
+                    </div>
+                    <button class="btn" id="ir-deploy-btn" onclick="irDeploy()">Deploy Agent</button>
+                </div>
+                <div id="ir-deploy-result" style="padding:0 1.5rem 1rem; font-size:0.82rem; display:none;"></div>
+            </div>
 
-                    // Display logs table
-                    html += '<table style="width: 100%; font-size: 0.9rem; border-collapse: collapse;">';
-                    html += '<tr style="border-bottom: 2px solid #334155;"><th style="text-align: left; padding: 1rem;">Timestamp</th><th style="text-align: left; padding: 1rem;">Service</th><th style="text-align: left; padding: 1rem;">Action</th><th style="text-align: left; padding: 1rem;">Principal</th><th style="text-align: left; padding: 1rem;">Severity</th><th style="text-align: left; padding: 1rem;">Status</th></tr>';
-                    
-                    data.logs.forEach(log => {
-                        const timestamp = new Date(log.timestamp).toLocaleString();
-                        
-                        const severityColors = {
-                            'critical': {bg: 'rgba(220, 38, 38, 0.2)', color: '#dc2626'},
-                            'high': {bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b'},
-                            'medium': {bg: 'rgba(234, 179, 8, 0.2)', color: '#eab308'},
-                            'low': {bg: 'rgba(59, 130, 246, 0.2)', color: '#3b82f6'},
-                            'info': {bg: 'rgba(6, 182, 212, 0.2)', color: '#06b6d4'}
-                        };
-                        
-                        const sev = severityColors[log.severity] || severityColors['info'];
-                        const statusColor = log.status === 'success' ? '#10b981' : '#ef4444';
+            <!-- Incidents Table -->
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title"><span class="icon">≡</span> Active Incidents</div>
+                        <div class="card-subtitle" id="ir-subtitle">All IR incidents</div>
+                    </div>
+                    <div style="display:flex; gap:0.5rem;">
+                        <div class="filter-bar">
+                            <button class="filter-btn active" id="irf-all"          onclick="setIRFilter('all',this)">All</button>
+                            <button class="filter-btn"        id="irf-open"         onclick="setIRFilter('open',this)">Open</button>
+                            <button class="filter-btn"        id="irf-investigating" onclick="setIRFilter('investigating',this)">Investigating</button>
+                            <button class="filter-btn"        id="irf-resolved"     onclick="setIRFilter('resolved',this)">Resolved</button>
+                        </div>
+                        <button class="btn btn-ghost" onclick="loadIncidents()">⟳ Reload</button>
+                    </div>
+                </div>
 
-                        html += `<tr style="border-bottom: 1px solid #334155;">
-                            <td style="padding: 0.75rem; font-size: 0.85rem; color: #94a3b8;">${timestamp}</td>
-                            <td style="padding: 0.75rem;"><code style="color: #06b6d4; background: rgba(6, 182, 212, 0.1); padding: 0.25rem 0.5rem; border-radius: 3px;">${log.service.toUpperCase()}</code></td>
-                            <td style="padding: 0.75rem; color: #cbd5e1;"><strong>${log.action}</strong></td>
-                            <td style="padding: 0.75rem; font-size: 0.8rem; color: #94a3b8;">${log.principal.substring(0, 30)}...</td>
-                            <td style="padding: 0.75rem;">
-                                <span style="background: ${sev.bg}; color: ${sev.color}; padding: 0.25rem 0.75rem; border-radius: 12px; font-size: 0.8rem; font-weight: 600;">
-                                    ${log.severity}
-                                </span>
-                            </td>
-                            <td style="padding: 0.75rem;">
-                                <span style="color: ${statusColor}; font-weight: 600;">${log.status.toUpperCase()}</span>
-                            </td>
-                        </tr>`;
-                    });
-                    
-                    html += '</table>';
-                }
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Incident ID</th>
+                                <th>Instance</th>
+                                <th>Finding</th>
+                                <th>Reason</th>
+                                <th>Hunt Type</th>
+                                <th>Status</th>
+                                <th>Created</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ir-tbody">
+                            <tr><td colspan="8" class="loading-row">Loading incidents…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
 
-                document.getElementById('activity-container').innerHTML = html;
-                
-            } catch (e) {
-                document.getElementById('activity-container').innerHTML = `<div class="error">Logs not available yet. Run log collector first.<br><br>Command: python -c "from backend.connectors.aws.logs import LogCollector; collector = LogCollector(); collector.collect_all(); collector.save_to_file()"</div>`;
+            <!-- Artifacts Panel (shown when viewing an incident) -->
+            <div class="card" id="ir-artifacts-card" style="display:none;">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title"><span class="icon">◎</span> Forensic Artifacts</div>
+                        <div class="card-subtitle" id="ir-artifacts-subtitle">—</div>
+                    </div>
+                    <button class="btn btn-ghost" onclick="document.getElementById('ir-artifacts-card').style.display='none'">✕ Close</button>
+                </div>
+                <div class="card-body">
+
+                    <!-- Processes -->
+                    <div id="ir-processes-wrap" style="margin-bottom:1.5rem; display:none;">
+                        <div class="card-title" style="margin-bottom:0.75rem; font-size:0.8rem;">Running Processes</div>
+                        <div class="table-wrap">
+                            <table id="ir-processes-table">
+                                <thead><tr><th>PID</th><th>Name</th><th>User</th><th>Command</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Network -->
+                    <div id="ir-network-wrap" style="margin-bottom:1.5rem; display:none;">
+                        <div class="card-title" style="margin-bottom:0.75rem; font-size:0.8rem;">Network Connections</div>
+                        <div class="table-wrap">
+                            <table id="ir-network-table">
+                                <thead><tr><th>Local</th><th>Remote</th><th>State</th><th>PID</th><th>Risk</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Logins -->
+                    <div id="ir-logins-wrap" style="display:none;">
+                        <div class="card-title" style="margin-bottom:0.75rem; font-size:0.8rem;">Recent Logins</div>
+                        <div class="table-wrap">
+                            <table id="ir-logins-table">
+                                <thead><tr><th>User</th><th>From IP</th><th>Time</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Suspicious Indicators -->
+                    <div id="ir-indicators-wrap" style="display:none;">
+                        <div class="card-title" style="margin-bottom:0.75rem; font-size:0.8rem; color:var(--red);">⚠ Suspicious Indicators</div>
+                        <ul id="ir-indicators-list" style="list-style:none; display:flex; flex-direction:column; gap:0.5rem;"></ul>
+                    </div>
+
+                </div>
+            </div>
+
+        </section>
+
+        <!-- ═══════════════════════════════════════════════════
+             SECTION: ANOMALIES
+        ════════════════════════════════════════════════════ -->
+        <section class="section" id="section-anomalies">
+            <!-- Summary stat row -->
+            <div class="stats-grid" id="anomaly-stats" style="grid-template-columns: repeat(auto-fit, minmax(130px,1fr)); margin-bottom:1.5rem;">
+                <div class="stat-card c-cyan"><div class="stat-icon">⚡</div><div class="stat-value" id="anom-total">—</div><div class="stat-label">Open Alerts</div></div>
+                <div class="stat-card c-red"><div class="stat-icon">⬆</div><div class="stat-value" id="anom-critical">—</div><div class="stat-label">Critical</div></div>
+                <div class="stat-card c-orange"><div class="stat-icon">▲</div><div class="stat-value" id="anom-high">—</div><div class="stat-label">High</div></div>
+                <div class="stat-card c-yellow"><div class="stat-icon">◆</div><div class="stat-value" id="anom-medium">—</div><div class="stat-label">Medium</div></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title"><span class="icon">⚡</span> Anomaly Alerts</div>
+                        <div class="card-subtitle" id="anomaly-subtitle">Detection rules run against collected logs — free tier safe</div>
+                    </div>
+                    <div style="display:flex; gap:0.5rem; align-items:center;">
+                        <div class="filter-bar">
+                            <button class="filter-btn active" id="af-open"         onclick="setAnomalyFilter('open',this)">Open</button>
+                            <button class="filter-btn"        id="af-acknowledged" onclick="setAnomalyFilter('acknowledged',this)">Acknowledged</button>
+                            <button class="filter-btn"        id="af-resolved"     onclick="setAnomalyFilter('resolved',this)">Resolved</button>
+                            <button class="filter-btn"        id="af-all"          onclick="setAnomalyFilter('all',this)">All</button>
+                        </div>
+                        <button class="btn" id="run-detection-btn" onclick="runDetection()">⚡ Run Detection</button>
+                    </div>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Rule</th>
+                                <th>Description</th>
+                                <th>Principal</th>
+                                <th>Severity</th>
+                                <th>Status</th>
+                                <th>Detected</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="anomaly-tbody">
+                            <tr><td colspan="7" class="loading-row">Loading anomaly alerts…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Detection Rules Reference -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title"><span class="icon">◎</span> Detection Rules Reference</div>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Rule ID</th><th>Name</th><th>Severity</th><th>Trigger Condition</th><th>Free Tier</th></tr></thead>
+                        <tbody>
+                            <tr><td><code>ANOM_001</code></td><td>Root Account Activity</td><td><span class="chip chip-critical">CRITICAL</span></td><td>Any API call by root account</td><td><span class="chip chip-pass">✓ Free</span></td></tr>
+                            <tr><td><code>ANOM_002</code></td><td>Brute Force Login</td><td><span class="chip chip-high">HIGH</span></td><td>≥3 failed logins in 1 hour</td><td><span class="chip chip-pass">✓ Free</span></td></tr>
+                            <tr><td><code>ANOM_003</code></td><td>CloudTrail Disabled</td><td><span class="chip chip-critical">CRITICAL</span></td><td>StopLogging or DeleteTrail event</td><td><span class="chip chip-pass">✓ Free</span></td></tr>
+                            <tr><td><code>ANOM_004</code></td><td>Admin Policy Attached</td><td><span class="chip chip-high">HIGH</span></td><td>IAM admin policy attach event</td><td><span class="chip chip-pass">✓ Free</span></td></tr>
+                            <tr><td><code>ANOM_005</code></td><td>Access Denied Spike</td><td><span class="chip chip-medium">MEDIUM</span></td><td>≥5 access denials in 1 hour</td><td><span class="chip chip-pass">✓ Free</span></td></tr>
+                            <tr><td><code>ANOM_006</code></td><td>SG Opened to Internet</td><td><span class="chip chip-high">HIGH</span></td><td>Security group allows 0.0.0.0/0</td><td><span class="chip chip-pass">✓ Free</span></td></tr>
+                            <tr><td><code>ANOM_007</code></td><td>API Call Volume Spike</td><td><span class="chip chip-medium">MEDIUM</span></td><td>≥50 calls from same principal in 1 hour</td><td><span class="chip chip-pass">✓ Free</span></td></tr>
+                            <tr><td><code>ANOM_008</code></td><td>IAM Created Off-Hours</td><td><span class="chip chip-medium">MEDIUM</span></td><td>IAM resource created outside 07:00–20:00 UTC</td><td><span class="chip chip-pass">✓ Free</span></td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        {% endif %} {# end if data #}
+
+    </div> <!-- /content -->
+</div> <!-- /main -->
+
+
+<script>
+const API = 'http://localhost:5000/api';
+
+/* ── Clock ─────────────────────────────────────── */
+function updateClock() {
+    const now = new Date();
+    document.getElementById('clock').textContent = now.toLocaleTimeString();
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+/* ── Last Updated ──────────────────────────────── */
+{% if data and data.timestamp %}
+    document.getElementById('last-updated').textContent =
+        new Date("{{ data.timestamp }}").toLocaleString();
+{% else %}
+    document.getElementById('last-updated').textContent = new Date().toLocaleString();
+{% endif %}
+
+/* ── Section Nav ────────────────────────────────── */
+function showSection(name, el) {
+    document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    document.getElementById('section-' + name).classList.add('active');
+    if (el) el.classList.add('active');
+    if (name === 'logs') loadLogs(0);
+    if (name === 'compliance') loadCompliance();
+}
+
+/* ── Health Check ───────────────────────────────── */
+async function checkHealth() {
+    try {
+        const r = await fetch(API + '/health');
+        const d = await r.json();
+        const dot   = document.getElementById('health-dot');
+        const label = document.getElementById('health-label');
+        if (d.db_connected) {
+            dot.style.background = '#10b981';
+            dot.style.boxShadow  = '0 0 6px #10b981';
+            label.textContent    = 'DB Connected';
+        } else {
+            dot.style.background = '#f59e0b';
+            dot.style.boxShadow  = '0 0 6px #f59e0b';
+            label.textContent    = 'JSON Fallback';
+        }
+    } catch {
+        const dot = document.getElementById('health-dot');
+        dot.style.background = '#ef4444';
+        dot.style.boxShadow  = '0 0 6px #ef4444';
+        document.getElementById('health-label').textContent = 'API Offline';
+    }
+}
+checkHealth();
+
+/* ── Critical Badge ─────────────────────────────── */
+{% if data %}
+    const critCount = {{ data.summary.severity.critical }};
+    const badge = document.getElementById('critical-badge');
+    badge.textContent = critCount;
+    if (critCount === 0) badge.style.display = 'none';
+{% endif %}
+
+/* ── Charts ─────────────────────────────────────── */
+{% if data %}
+const chartDefaults = {
+    plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+    animation: { duration: 600 }
+};
+
+// Severity Donut
+new Chart(document.getElementById('severityChart'), {
+    type: 'doughnut',
+    data: {
+        labels: ['Critical', 'High', 'Medium', 'Low'],
+        datasets: [{
+            data: [
+                {{ data.summary.severity.critical }},
+                {{ data.summary.severity.high }},
+                {{ data.summary.severity.medium }},
+                {{ data.summary.severity.low }}
+            ],
+            backgroundColor: ['#ef4444','#f97316','#f59e0b','#6366f1'],
+            borderColor: '#0d1526',
+            borderWidth: 3,
+            hoverOffset: 6
+        }]
+    },
+    options: {
+        ...chartDefaults,
+        cutout: '70%',
+        plugins: {
+            ...chartDefaults.plugins,
+            legend: { position: 'right', labels: { color: '#94a3b8', font: { size: 11 }, boxWidth: 12, padding: 10 } }
+        }
+    }
+});
+
+// Pass / Fail Donut
+new Chart(document.getElementById('passFailChart'), {
+    type: 'doughnut',
+    data: {
+        labels: ['Passed', 'Failed'],
+        datasets: [{
+            data: [{{ data.summary.passed }}, {{ data.summary.failed }}],
+            backgroundColor: ['#10b981','#ef4444'],
+            borderColor: '#0d1526',
+            borderWidth: 3,
+            hoverOffset: 6
+        }]
+    },
+    options: {
+        ...chartDefaults,
+        cutout: '70%',
+        plugins: {
+            ...chartDefaults.plugins,
+            legend: { position: 'right', labels: { color: '#94a3b8', font: { size: 11 }, boxWidth: 12, padding: 10 } }
+        }
+    }
+});
+
+// Findings by Service (bar)
+(function(){
+    const serviceCounts = {};
+    {% for finding in data.findings %}
+        serviceCounts['{{ finding.service|upper }}'] = (serviceCounts['{{ finding.service|upper }}'] || 0) + 1;
+    {% endfor %}
+    const labels = Object.keys(serviceCounts);
+    const values = Object.values(serviceCounts);
+    new Chart(document.getElementById('serviceChart'), {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [{
+                label: 'Findings',
+                data: values,
+                backgroundColor: 'rgba(6,182,212,0.5)',
+                borderColor: '#06b6d4',
+                borderWidth: 1,
+                borderRadius: 4
+            }]
+        },
+        options: {
+            ...chartDefaults,
+            indexAxis: 'y',
+            scales: {
+                x: { grid: { color: '#1a2840' }, ticks: { color: '#64748b', font: { size: 10 } } },
+                y: { grid: { display: false }, ticks: { color: '#94a3b8', font: { size: 10 } } }
+            },
+            plugins: { legend: { display: false } }
+        }
+    });
+})();
+{% endif %}
+
+/* ── Findings Filter ─────────────────────────────── */
+let currentFilter = 'ALL';
+let currentSearch = '';
+
+function filterFindings(filter, btn) {
+    currentFilter = filter;
+    document.querySelectorAll('.filter-bar .filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    applyFindingsFilter();
+}
+
+function searchFindings(val) {
+    currentSearch = val.toLowerCase();
+    applyFindingsFilter();
+}
+
+function applyFindingsFilter() {
+    document.querySelectorAll('.finding-row').forEach(row => {
+        const sev    = row.dataset.severity;
+        const status = row.dataset.status;
+        const search = row.dataset.search;
+
+        let visible = true;
+        if (currentFilter !== 'ALL') {
+            if (['CRITICAL','HIGH','MEDIUM','LOW'].includes(currentFilter)) {
+                visible = sev === currentFilter;
+            } else {
+                visible = status === currentFilter;
             }
         }
-
-        // Load Recent Activity on page load
-        if (document.getElementById('activity-container')) {
-            loadRecentActivity();
-            // Auto-refresh every 15 seconds
-            setInterval(loadRecentActivity, 15000);
+        if (visible && currentSearch) {
+            visible = search.includes(currentSearch);
         }
-    </script>
+        row.style.display = visible ? '' : 'none';
+    });
+}
+
+/* ── Logs ────────────────────────────────────────── */
+let logsOffset = 0;
+const logsLimit = 20;
+let logsTotal   = 0;
+let logSeverityFilter = '';
+
+function setLogFilter(sev, btn) {
+    logSeverityFilter = sev === 'ALL' ? '' : sev;
+    document.querySelectorAll('#section-logs .filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    loadLogs(0);
+}
+
+function logsPage(dir) {
+    const newOffset = logsOffset + dir * logsLimit;
+    if (newOffset < 0 || newOffset >= logsTotal) return;
+    loadLogs(newOffset);
+}
+
+async function loadLogs(offset) {
+    logsOffset = offset;
+    const tbody = document.getElementById('logs-tbody');
+    tbody.innerHTML = '<tr><td colspan="7" class="loading-row">Loading…</td></tr>';
+
+    let url = `${API}/logs?limit=${logsLimit}&offset=${offset}&source=cloudtrail`;
+    if (logSeverityFilter) url += `&severity=${logSeverityFilter}`;
+
+    try {
+        const r = await fetch(url);
+        const d = await r.json();
+        logsTotal = d.total || 0;
+
+        document.getElementById('logs-subtitle').textContent =
+            `${logsTotal} total events · showing ${offset + 1}–${Math.min(offset + logsLimit, logsTotal)}`;
+
+        if (!d.logs || d.logs.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" class="loading-row">No logs found. Run the log collector first.</td></tr>`;
+            document.getElementById('logs-pagination').style.display = 'none';
+            return;
+        }
+
+        const rows = d.logs.map(log => {
+            const ts  = new Date(log.timestamp).toLocaleString();
+            const sev = (log.severity || 'info').toLowerCase();
+            const st  = (log.status   || 'unknown').toLowerCase();
+            const principal = (log.principal || '—').substring(0, 35);
+            const resource  = (log.resource_id || '—').substring(0, 30);
+            return `<tr>
+                <td style="color:var(--text-muted); font-size:0.78rem; white-space:nowrap;">${ts}</td>
+                <td><code>${(log.service || '—').toUpperCase()}</code></td>
+                <td><strong>${log.action || '—'}</strong></td>
+                <td style="font-size:0.78rem;">${principal}</td>
+                <td style="font-size:0.78rem; color:var(--text-muted);">${resource}</td>
+                <td><span class="chip chip-${sev}">${sev}</span></td>
+                <td><span class="chip chip-${st}">${st}</span></td>
+            </tr>`;
+        });
+        tbody.innerHTML = rows.join('');
+
+        // Pagination
+        const pagination = document.getElementById('logs-pagination');
+        if (logsTotal > logsLimit) {
+            pagination.style.display = 'flex';
+            document.getElementById('logs-page-info').textContent =
+                `Page ${Math.floor(offset / logsLimit) + 1} of ${Math.ceil(logsTotal / logsLimit)}`;
+            document.getElementById('logs-prev').disabled = offset === 0;
+            document.getElementById('logs-next').disabled = offset + logsLimit >= logsTotal;
+        } else {
+            pagination.style.display = 'none';
+        }
+
+    } catch(e) {
+        tbody.innerHTML = `<tr><td colspan="7" class="loading-row">Could not load logs — API unavailable.</td></tr>`;
+        document.getElementById('logs-subtitle').textContent = 'API unavailable';
+    }
+}
+
+/* ── Compliance ──────────────────────────────────── */
+const FRAMEWORKS = ['CIS','GDPR','HIPAA','PCI-DSS'];
+const FRAMEWORK_COLORS = { CIS: '#06b6d4', GDPR: '#10b981', HIPAA: '#6366f1', 'PCI-DSS': '#f59e0b' };
+
+async function loadCompliance() {
+    const grid = document.getElementById('compliance-grid');
+    grid.innerHTML = '';
+
+    for (const fw of FRAMEWORKS) {
+        try {
+            const r = await fetch(`${API}/compliance/${fw}`);
+            const d = await r.json();
+            const pct   = d.compliance_percentage ?? 0;
+            const color = FRAMEWORK_COLORS[fw] || '#06b6d4';
+            const passed = d.passed ?? 0;
+            const failed = d.failed ?? 0;
+            const total  = d.total_controls ?? (passed + failed);
+
+            let pctColor = '#10b981';
+            if (pct < 50) pctColor = '#ef4444';
+            else if (pct < 75) pctColor = '#f59e0b';
+
+            grid.innerHTML += `
+            <div class="compliance-item">
+                <div class="compliance-header">
+                    <div class="compliance-name">${fw}</div>
+                    <div class="compliance-pct" style="color:${pctColor};">${pct.toFixed(0)}%</div>
+                </div>
+                <div class="compliance-track">
+                    <div class="compliance-fill" style="width:${pct}%; background:${color};"></div>
+                </div>
+                <div class="compliance-meta">
+                    <span style="color:#34d399;">✓ ${passed} passed</span>
+                    <span style="color:#f87171;">✗ ${failed} failed</span>
+                    ${total ? `<span>${total} controls</span>` : ''}
+                </div>
+            </div>`;
+        } catch {
+            grid.innerHTML += `
+            <div class="compliance-item">
+                <div class="compliance-header">
+                    <div class="compliance-name">${fw}</div>
+                    <div class="compliance-pct" style="color:var(--text-muted);">N/A</div>
+                </div>
+                <div class="compliance-track">
+                    <div class="compliance-fill" style="width:0%;"></div>
+                </div>
+                <div class="compliance-meta"><span>No data available</span></div>
+            </div>`;
+        }
+    }
+}
+
+/* ── Auto-refresh logs every 30s if on logs section ── */
+setInterval(() => {
+    if (document.getElementById('section-logs').classList.contains('active')) {
+        loadLogs(logsOffset);
+    }
+}, 30000);
+
+/* ── IR Incidents ────────────────────────────────── */
+let irFilter = 'all';
+
+async function checkVeloStatus() {
+    try {
+        const r = await fetch(`${API}/ir/status`);
+        const d = await r.json();
+        const badge = document.getElementById('velo-status-badge');
+        const urlEl = document.getElementById('velo-server-url');
+        if (d.velociraptor_connected) {
+            badge.className = 'badge badge-green';
+            badge.textContent = 'Connected';
+        } else {
+            badge.className = 'badge badge-yellow';
+            badge.textContent = 'Simulation Mode';
+        }
+        urlEl.textContent = d.server_url || '—';
+    } catch {}
+}
+
+function setIRFilter(status, btn) {
+    irFilter = status;
+    document.querySelectorAll('#section-incidents .filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    loadIncidents();
+}
+
+async function loadIncidents() {
+    const tbody = document.getElementById('ir-tbody');
+    tbody.innerHTML = '<tr><td colspan="8" class="loading-row">Loading…</td></tr>';
+    try {
+        const url = irFilter === 'all' ? `${API}/ir/incidents` : `${API}/ir/incidents?status=${irFilter}`;
+        const r = await fetch(url);
+        const d = await r.json();
+        document.getElementById('ir-subtitle').textContent = `${d.total} incident(s)`;
+
+        // IR badge in sidebar
+        const openCount = (d.incidents || []).filter(i => i.status !== 'resolved').length;
+        const irBadge = document.getElementById('ir-badge');
+        if (openCount > 0) { irBadge.textContent = openCount; irBadge.style.display = ''; }
+        else { irBadge.style.display = 'none'; }
+
+        if (!d.incidents || d.incidents.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="loading-row">No incidents found. Deploy an agent above to start an IR case.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = d.incidents.map(inc => {
+            const st = (inc.status || 'open').toLowerCase();
+            const stChip = st === 'resolved' ? 'pass' : st === 'investigating' ? 'medium' : 'fail';
+            const ts = inc.created_at ? new Date(inc.created_at).toLocaleString() : '—';
+            const huntActions = st !== 'resolved' ? `
+                <button onclick="irRunHunt('${inc.instance_id}','quick')" class="btn btn-ghost" style="font-size:0.7rem;padding:0.2rem 0.5rem;">Quick Hunt</button>
+                <button onclick="irRunHunt('${inc.instance_id}','full')"  class="btn btn-ghost" style="font-size:0.7rem;padding:0.2rem 0.5rem;margin-left:0.2rem;">Full Hunt</button>
+                <button onclick="irViewArtifacts('${inc.instance_id}','${inc.incident_id}')" class="btn btn-ghost" style="font-size:0.7rem;padding:0.2rem 0.5rem;margin-left:0.2rem;">Artifacts</button>
+                <button onclick="irResolve('${inc.incident_id}')" class="btn btn-ghost" style="font-size:0.7rem;padding:0.2rem 0.5rem;margin-left:0.2rem;color:var(--green);">Resolve</button>
+            ` : '<span style="color:var(--text-muted);font-size:0.75rem;">Closed</span>';
+
+            return `<tr>
+                <td><code>${inc.incident_id}</code></td>
+                <td><code style="font-size:0.78rem;">${inc.instance_id || '—'}</code></td>
+                <td style="font-size:0.78rem;">${inc.finding_id || '—'}</td>
+                <td style="font-size:0.78rem; color:var(--text-muted); max-width:180px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${inc.reason || '—'}</td>
+                <td><span class="badge badge-gray" style="font-size:0.7rem;">${inc.hunt_type || 'quick'}</span></td>
+                <td><span class="chip chip-${stChip}">${st}</span></td>
+                <td style="font-size:0.78rem; color:var(--text-muted); white-space:nowrap;">${ts}</td>
+                <td style="white-space:nowrap;">${huntActions}</td>
+            </tr>`;
+        }).join('');
+    } catch(e) {
+        tbody.innerHTML = '<tr><td colspan="8" class="loading-row">Could not load incidents — API unavailable.</td></tr>';
+    }
+}
+
+async function irDeploy() {
+    const instanceId = document.getElementById('ir-instance-id').value.trim();
+    if (!instanceId) { alert('Please enter an Instance ID'); return; }
+    const findingId = document.getElementById('ir-finding-id').value.trim() || 'manual';
+    const reason    = document.getElementById('ir-reason').value.trim()    || 'Manual IR trigger';
+    const btn = document.getElementById('ir-deploy-btn');
+    const resultEl = document.getElementById('ir-deploy-result');
+    btn.textContent = 'Deploying…'; btn.disabled = true;
+    try {
+        const r = await fetch(`${API}/ir/deploy/${instanceId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ finding_id: findingId, reason })
+        });
+        const d = await r.json();
+        resultEl.style.display = 'block';
+        if (d.success) {
+            resultEl.style.color = 'var(--green)';
+            resultEl.innerHTML = `✓ Incident <strong>${d.incident_id}</strong> created. ${d.simulation ? '(Simulation mode)' : 'Agent deploying via SSM…'}`;
+            loadIncidents();
+        } else {
+            resultEl.style.color = 'var(--red)';
+            resultEl.textContent = `✗ ${d.error || 'Deploy failed'}`;
+        }
+    } catch(e) {
+        resultEl.style.display = 'block'; resultEl.style.color = 'var(--red)';
+        resultEl.textContent = '✗ API unavailable';
+    }
+    btn.textContent = 'Deploy Agent'; btn.disabled = false;
+}
+
+async function irRunHunt(instanceId, huntType) {
+    try {
+        const r = await fetch(`${API}/ir/hunt/${instanceId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hunt_type: huntType })
+        });
+        const d = await r.json();
+        if (d.success) { loadIncidents(); }
+    } catch {}
+}
+
+async function irViewArtifacts(instanceId, incidentId) {
+    const card = document.getElementById('ir-artifacts-card');
+    document.getElementById('ir-artifacts-subtitle').textContent = `Instance: ${instanceId} · Incident: ${incidentId}`;
+    card.style.display = 'block';
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    try {
+        const r = await fetch(`${API}/ir/results/${instanceId}`);
+        const d = await r.json();
+        const artifacts = d.artifacts || {};
+
+        // Processes
+        if (artifacts.processes && artifacts.processes.length > 0) {
+            document.getElementById('ir-processes-wrap').style.display = '';
+            document.querySelector('#ir-processes-table tbody').innerHTML =
+                artifacts.processes.map(p => `<tr>
+                    <td>${p.pid}</td>
+                    <td><strong>${p.name}</strong></td>
+                    <td style="font-size:0.78rem;">${p.user}</td>
+                    <td style="font-size:0.78rem; color:var(--text-muted);">${p.cmdline}</td>
+                </tr>`).join('');
+        }
+
+        // Network
+        if (artifacts.network_connections && artifacts.network_connections.length > 0) {
+            document.getElementById('ir-network-wrap').style.display = '';
+            document.querySelector('#ir-network-table tbody').innerHTML =
+                artifacts.network_connections.map(c => {
+                    const riskColor = (c.risk || '').includes('HIGH') ? 'var(--red)' :
+                                      (c.risk || '').includes('MEDIUM') ? 'var(--yellow)' : 'var(--text-muted)';
+                    return `<tr>
+                        <td style="font-size:0.78rem;"><code>${c.local}</code></td>
+                        <td style="font-size:0.78rem;"><code>${c.remote}</code></td>
+                        <td><span class="chip chip-${c.state === 'LISTEN' ? 'medium' : 'info'}">${c.state}</span></td>
+                        <td style="font-size:0.78rem;">${c.pid}</td>
+                        <td style="font-size:0.78rem; color:${riskColor};">${c.risk || '—'}</td>
+                    </tr>`;
+                }).join('');
+        }
+
+        // Logins
+        if (artifacts.recent_logins && artifacts.recent_logins.length > 0) {
+            document.getElementById('ir-logins-wrap').style.display = '';
+            document.querySelector('#ir-logins-table tbody').innerHTML =
+                artifacts.recent_logins.map(l => `<tr>
+                    <td>${l.user}</td>
+                    <td><code>${l.from}</code></td>
+                    <td style="font-size:0.78rem; color:var(--text-muted);">${new Date(l.time).toLocaleString()}</td>
+                </tr>`).join('');
+        }
+
+        // Suspicious indicators
+        if (artifacts.suspicious_indicators && artifacts.suspicious_indicators.length > 0) {
+            document.getElementById('ir-indicators-wrap').style.display = '';
+            document.getElementById('ir-indicators-list').innerHTML =
+                artifacts.suspicious_indicators.map(ind => `
+                    <li style="display:flex; align-items:center; gap:0.5rem; padding:0.6rem 0.75rem;
+                               background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.2);
+                               border-radius:var(--radius-sm); font-size:0.82rem; color:#f87171;">
+                        ⚠ ${ind}
+                    </li>`).join('');
+        }
+
+    } catch(e) {
+        document.getElementById('ir-artifacts-subtitle').textContent = 'Failed to load artifacts';
+    }
+}
+
+async function irResolve(incidentId) {
+    const notes = prompt('Resolution notes (optional):') || '';
+    try {
+        await fetch(`${API}/ir/incidents/${incidentId}/resolve`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ notes })
+        });
+        loadIncidents();
+    } catch {}
+}
+
+/* ── Anomalies ───────────────────────────────────── */
+let anomalyFilter = 'open';
+
+function setAnomalyFilter(status, btn) {
+    anomalyFilter = status;
+    document.querySelectorAll('#section-anomalies .filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    loadAnomalies();
+}
+
+async function loadAnomalies() {
+    const tbody = document.getElementById('anomaly-tbody');
+    tbody.innerHTML = '<tr><td colspan="7" class="loading-row">Loading…</td></tr>';
+
+    try {
+        const [alertsRes, summaryRes] = await Promise.all([
+            fetch(`${API}/anomalies?status=${anomalyFilter}&limit=50`),
+            fetch(`${API}/anomalies/summary`),
+        ]);
+        const alertsData  = await alertsRes.json();
+        const summaryData = await summaryRes.json();
+
+        // Update stat cards
+        document.getElementById('anom-total').textContent    = summaryData.total_open  ?? 0;
+        document.getElementById('anom-critical').textContent = summaryData.critical ?? 0;
+        document.getElementById('anom-high').textContent     = summaryData.high     ?? 0;
+        document.getElementById('anom-medium').textContent   = summaryData.medium   ?? 0;
+
+        // Update sidebar badge
+        const badge = document.getElementById('anomaly-badge');
+        if ((summaryData.total_open || 0) > 0) {
+            badge.textContent = summaryData.total_open;
+            badge.style.display = '';
+        } else {
+            badge.style.display = 'none';
+        }
+
+        document.getElementById('anomaly-subtitle').textContent =
+            `${alertsData.total} alert(s) · ${anomalyFilter} · runs against log_events table`;
+
+        if (!alertsData.alerts || alertsData.alerts.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" class="loading-row">
+                No ${anomalyFilter} alerts found.
+                ${anomalyFilter === 'open' ? 'Click <strong>Run Detection</strong> to scan for anomalies.' : ''}
+            </td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = alertsData.alerts.map(alert => {
+            const sev = (alert.severity || 'info').toLowerCase();
+            const st  = (alert.status   || 'open').toLowerCase();
+            const ts  = alert.detected_at ? new Date(alert.detected_at).toLocaleString() : '—';
+            const principal = (alert.principal || '—').substring(0, 40);
+            const actions = st === 'open'
+                ? `<button onclick="acknowledgeAlert('${alert.id}')" class="btn btn-ghost" style="font-size:0.72rem; padding:0.25rem 0.6rem;">Ack</button>
+                   <button onclick="resolveAlert('${alert.id}')"    class="btn btn-ghost" style="font-size:0.72rem; padding:0.25rem 0.6rem; margin-left:0.3rem;">Resolve</button>`
+                : st === 'acknowledged'
+                ? `<button onclick="resolveAlert('${alert.id}')" class="btn btn-ghost" style="font-size:0.72rem; padding:0.25rem 0.6rem;">Resolve</button>`
+                : '<span style="color:var(--text-muted); font-size:0.75rem;">Closed</span>';
+
+            return `<tr>
+                <td><code>${alert.rule_id}</code><div style="font-size:0.72rem; color:var(--text-muted); margin-top:0.2rem;">${alert.rule_name}</div></td>
+                <td style="max-width:320px;"><span style="font-size:0.82rem; color:var(--text-soft);">${alert.description}</span></td>
+                <td style="font-size:0.78rem; color:var(--text-muted);">${principal}</td>
+                <td><span class="chip chip-${sev}">${sev.toUpperCase()}</span></td>
+                <td><span class="chip chip-${st === 'open' ? 'fail' : st === 'acknowledged' ? 'medium' : 'pass'}">${st}</span></td>
+                <td style="font-size:0.78rem; color:var(--text-muted); white-space:nowrap;">${ts}</td>
+                <td>${actions}</td>
+            </tr>`;
+        }).join('');
+
+    } catch(e) {
+        tbody.innerHTML = `<tr><td colspan="7" class="loading-row">Could not load anomaly alerts — API unavailable.</td></tr>`;
+    }
+}
+
+async function runDetection() {
+    const btn = document.getElementById('run-detection-btn');
+    btn.textContent = '⟳ Running…';
+    btn.disabled = true;
+    try {
+        const r = await fetch(`${API}/anomalies/run`, { method: 'POST' });
+        const d = await r.json();
+        btn.textContent = `⚡ Run Detection`;
+        btn.disabled = false;
+        await loadAnomalies();
+        if (d.new_alerts > 0) {
+            document.getElementById('anomaly-subtitle').textContent =
+                `✓ Detection complete — ${d.new_alerts} new alert(s) found`;
+        } else {
+            document.getElementById('anomaly-subtitle').textContent =
+                '✓ Detection complete — no new alerts';
+        }
+    } catch(e) {
+        btn.textContent = '⚡ Run Detection';
+        btn.disabled = false;
+    }
+}
+
+async function acknowledgeAlert(id) {
+    await fetch(`${API}/anomalies/${id}/acknowledge`, { method: 'POST' });
+    loadAnomalies();
+}
+
+async function resolveAlert(id) {
+    await fetch(`${API}/anomalies/${id}/resolve`, { method: 'POST' });
+    loadAnomalies();
+}
+
+// Load anomaly summary on page load for badge
+(async () => {
+    try {
+        const r = await fetch(`${API}/anomalies/summary`);
+        const d = await r.json();
+        const badge = document.getElementById('anomaly-badge');
+        if ((d.total_open || 0) > 0) {
+            badge.textContent = d.total_open;
+            badge.style.display = '';
+        }
+    } catch {}
+})();
+
+// Section-specific loaders
+const _origShowSection = showSection;
+function showSection(name, el) {
+    _origShowSection(name, el);
+    if (name === 'anomalies') loadAnomalies();
+    if (name === 'incidents') { checkVeloStatus(); loadIncidents(); }
+}
+</script>
+
 </body>
 </html>
