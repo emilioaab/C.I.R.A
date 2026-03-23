@@ -342,6 +342,149 @@ class VPCFlowCollector:
 
 
 # ============================================================================
+# CLOUDWATCH LOGS COLLECTOR
+# ============================================================================
+
+class CloudWatchCollector:
+    """
+    Collect recent log events from CloudWatch Logs application log groups.
+
+    Free-tier safe:
+      - Uses filter_log_events API (free within AWS free-tier limits)
+      - Reads only existing log groups — does NOT create or enable anything
+      - Limited to Lambda / ECS / EC2 application groups (not VPC flow)
+      - Caps at 20 log groups and LOG_PAGE_SIZE events per group
+    """
+
+    # Prefixes of CloudWatch log groups we consider interesting
+    INTERESTING_PREFIXES = (
+        '/aws/lambda/',
+        '/aws/ecs/',
+        '/aws/eks/',
+        '/aws/rds/',
+        '/aws/codebuild/',
+        '/var/log/',
+        '/aws/elasticbeanstalk/',
+    )
+
+    def __init__(self, region: str = None):
+        self.region      = region or LogConfig.get_primary_region()
+        self.environment = LogConfig.get_environment()
+        self.client      = boto3.client('logs', region_name=self.region)
+        self.account     = self._get_account_id()
+
+    def _get_account_id(self) -> str:
+        try:
+            return boto3.client('sts').get_caller_identity()['Account']
+        except Exception:
+            return 'unknown'
+
+    def _discover_log_groups(self) -> List[str]:
+        """List CloudWatch log groups that match interesting service prefixes."""
+        found = []
+        try:
+            paginator = self.client.get_paginator('describe_log_groups')
+            for page in paginator.paginate():
+                for group in page.get('logGroups', []):
+                    name = group['logGroupName']
+                    if any(name.startswith(p) for p in self.INTERESTING_PREFIXES):
+                        found.append(name)
+                        if len(found) >= 20:      # stay well within free-tier
+                            return found
+        except Exception as e:
+            logger.warning(f"CloudWatch: Could not list log groups: {e}")
+        if found:
+            logger.info(f"CloudWatch: found {len(found)} interesting log group(s)")
+        else:
+            logger.info("CloudWatch: No Lambda/ECS/RDS log groups found (nothing to collect)")
+        return found
+
+    def collect_logs(self) -> List[LogRecord]:
+        """Collect recent application log events from discovered CloudWatch groups."""
+        logger.info(f"[{self.environment.upper()}] Collecting CloudWatch application logs...")
+
+        records    = []
+        log_groups = _with_retry(self._discover_log_groups)
+
+        if not log_groups:
+            return records
+
+        start_ms  = int(LogConfig.get_start_time().timestamp() * 1000)
+        end_ms    = int(LogConfig.get_end_time().timestamp()   * 1000)
+        page_size = min(LogConfig.get_page_size(), 100)   # CW API max = 10 000, keep it small
+
+        for log_group in log_groups:
+            try:
+                response = _with_retry(lambda lg=log_group: self.client.filter_log_events(
+                    logGroupName=lg,
+                    startTime=start_ms,
+                    endTime=end_ms,
+                    limit=page_size,
+                ))
+                for event in response.get('events', []):
+                    record = self._normalize_event(event, log_group)
+                    if record:
+                        records.append(record)
+            except Exception as e:
+                logger.debug(f"CloudWatch: Error reading {log_group}: {e}")
+
+        logger.info(f"[{self.environment.upper()}] CloudWatch: {len(records)} events collected")
+        return records
+
+    def _normalize_event(self, event: Dict, log_group: str) -> Optional[LogRecord]:
+        """Convert a CloudWatch log event to a normalised LogRecord."""
+        try:
+            ts      = datetime.fromtimestamp(event['timestamp'] / 1000).isoformat()
+            message = event.get('message', '').strip()[:500]   # truncate long lines
+
+            # Derive service name from the log group path
+            service = 'cloudwatch'
+            if '/aws/lambda/' in log_group:
+                service = 'lambda'
+            elif '/aws/ecs/' in log_group:
+                service = 'ecs'
+            elif '/aws/rds/' in log_group:
+                service = 'rds'
+            elif '/aws/eks/' in log_group:
+                service = 'eks'
+            elif '/aws/codebuild/' in log_group:
+                service = 'codebuild'
+
+            # Infer severity from message content
+            msg_lower = message.lower()
+            if any(w in msg_lower for w in ('error', 'exception', 'critical', 'fatal', 'traceback')):
+                severity = LogSeverity.HIGH
+            elif any(w in msg_lower for w in ('warn', 'warning', 'timeout', 'retrying')):
+                severity = LogSeverity.MEDIUM
+            else:
+                severity = LogSeverity.INFO
+
+            return LogRecord(
+                timestamp=ts,
+                source=LogSource.CLOUDWATCH,
+                account=self.account,
+                region=self.region,
+                service=service,
+                action=LogAction.OTHER,
+                status=LogStatus.SUCCESS,
+                severity=severity,
+                resource_id=log_group,
+                resource_type='log-group',
+                principal='aws-service',
+                principal_type='aws-service',
+                message=message,
+                raw={
+                    'log_group':  log_group,
+                    'log_stream': event.get('logStreamName', ''),
+                    'event_id':   event.get('eventId', ''),
+                },
+            )
+        except Exception as e:
+            logger.debug(f"CloudWatch normalize error: {e}")
+            return None
+
+
+# ============================================================================
 # GUARDDUTY COLLECTOR
 # ============================================================================
 
@@ -529,6 +672,13 @@ class LogCollector:
                 self.all_records.extend(records)
             except Exception as e:
                 logger.error(f"VPC Flow Logs collection failed: {e}")
+
+        if 'cloudwatch' in enabled_sources:
+            try:
+                records = CloudWatchCollector(region=self.region).collect_logs()
+                self.all_records.extend(records)
+            except Exception as e:
+                logger.error(f"CloudWatch collection failed: {e}")
 
         if 'guardduty' in enabled_sources and LogConfig.is_guardduty_enabled():
             try:

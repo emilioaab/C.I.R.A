@@ -35,7 +35,32 @@ from enum import Enum
 from typing import Dict, List, Optional
 from dataclasses import dataclass, asdict
 
+from dotenv import load_dotenv
+load_dotenv()
+
 logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# DB HELPERS
+# ============================================================================
+
+def _get_db_session():
+    """Return a SQLAlchemy session, or None if DB is unavailable."""
+    try:
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from backend.api.models import Base
+        url = (
+            f"postgresql://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}"
+            f"@{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
+        )
+        engine = create_engine(url)
+        Base.metadata.create_all(engine)
+        return sessionmaker(bind=engine)()
+    except Exception as e:
+        logger.warning(f"[IR] DB unavailable, falling back to in-memory store: {e}")
+        return None
 
 
 # ============================================================================
@@ -105,9 +130,42 @@ class IRIncident:
 
 
 # ============================================================================
-# IN-MEMORY INCIDENT STORE (replace with DB in production)
+# INCIDENT STORE — DB-backed with in-memory fallback
 # ============================================================================
-_incidents: Dict[str, IRIncident] = {}
+_incidents_fallback: Dict[str, IRIncident] = {}   # used only when DB is down
+
+
+def _incident_to_db_row(incident: IRIncident):
+    """Convert an IRIncident dataclass to a DB model instance."""
+    from backend.api.models import IRIncident as IRIncidentDB
+    return IRIncidentDB(
+        id=incident.incident_id,
+        instance_id=incident.instance_id,
+        finding_id=incident.finding_id,
+        reason=incident.reason,
+        status=incident.status.value if isinstance(incident.status, IRStatus) else incident.status,
+        hunt_type=incident.hunt_type.value if isinstance(incident.hunt_type, HuntType) else incident.hunt_type,
+        artifacts=incident.artifacts or {},
+        notes=incident.notes or '',
+        created_at=datetime.fromisoformat(incident.created_at) if isinstance(incident.created_at, str) else incident.created_at,
+        updated_at=datetime.fromisoformat(incident.updated_at) if isinstance(incident.updated_at, str) else incident.updated_at,
+    )
+
+
+def _db_row_to_incident(row) -> IRIncident:
+    """Convert a DB model row back to an IRIncident dataclass."""
+    return IRIncident(
+        incident_id=row.id,
+        instance_id=row.instance_id,
+        finding_id=row.finding_id or '',
+        reason=row.reason or '',
+        status=IRStatus(row.status),
+        created_at=row.created_at.isoformat() if row.created_at else datetime.utcnow().isoformat(),
+        updated_at=row.updated_at.isoformat() if row.updated_at else datetime.utcnow().isoformat(),
+        hunt_type=row.hunt_type or HuntType.QUICK.value,
+        artifacts=row.artifacts or {},
+        notes=row.notes or '',
+    )
 
 
 # ============================================================================
@@ -168,7 +226,7 @@ class VelociraptorIntegration:
             updated_at=now,
             artifacts={}
         )
-        _incidents[incident_id] = incident
+        self._save_incident(incident)
 
         if not self.server_url:
             logger.warning("[IR] Velociraptor URL not configured — running in simulation mode")
@@ -244,9 +302,10 @@ class VelociraptorIntegration:
             # Simulation: return sample forensic data
             sample_results = self._simulate_hunt_results(instance_id, hunt_enum)
             if incident:
-                incident.artifacts = sample_results
-                incident.hunt_type = hunt_type
+                incident.artifacts  = sample_results
+                incident.hunt_type  = hunt_type
                 incident.updated_at = datetime.utcnow().isoformat()
+                self._save_incident(incident)
 
             return {
                 'success': True,
@@ -277,8 +336,9 @@ class VelociraptorIntegration:
             hunt_id = hunt_data.get('hunt_id', 'unknown')
 
             if incident:
-                incident.artifacts = {'hunt_id': hunt_id, 'status': 'running'}
+                incident.artifacts  = {'hunt_id': hunt_id, 'status': 'running'}
                 incident.updated_at = datetime.utcnow().isoformat()
+                self._save_incident(incident)
 
             return {
                 'success': True,
@@ -325,8 +385,23 @@ class VelociraptorIntegration:
     # -------------------------------------------------------------------------
 
     def list_incidents(self, status_filter: str = 'all') -> List[Dict]:
-        """Return list of all IR incidents"""
-        incidents = list(_incidents.values())
+        """Return list of all IR incidents from DB (fallback: in-memory)."""
+        session = _get_db_session()
+        if session:
+            try:
+                from backend.api.models import IRIncident as IRIncidentDB
+                from sqlalchemy import desc as sa_desc
+                q = session.query(IRIncidentDB)
+                if status_filter != 'all':
+                    q = q.filter(IRIncidentDB.status == status_filter)
+                rows = q.order_by(sa_desc(IRIncidentDB.created_at)).all()
+                session.close()
+                return [_db_row_to_incident(r).to_dict() for r in rows]
+            except Exception as e:
+                logger.error(f"[IR] list_incidents DB error: {e}")
+                session.close()
+        # fallback
+        incidents = list(_incidents_fallback.values())
         if status_filter != 'all':
             incidents = [i for i in incidents if i.status.value == status_filter]
         incidents.sort(key=lambda x: x.created_at, reverse=True)
@@ -337,34 +412,89 @@ class VelociraptorIntegration:
     # -------------------------------------------------------------------------
 
     def resolve_incident(self, incident_id: str, notes: str = '') -> Dict:
-        """Mark an incident as resolved"""
-        if incident_id not in _incidents:
+        """Mark an incident as resolved in DB (fallback: in-memory)."""
+        session = _get_db_session()
+        if session:
+            try:
+                from backend.api.models import IRIncident as IRIncidentDB
+                row = session.query(IRIncidentDB).filter_by(id=incident_id).first()
+                if not row:
+                    session.close()
+                    return {'success': False, 'error': f'Incident {incident_id} not found'}
+                row.status     = IRStatus.RESOLVED.value
+                row.notes      = notes
+                row.updated_at = datetime.utcnow()
+                session.commit()
+                session.close()
+                return {'success': True, 'incident_id': incident_id, 'status': 'resolved',
+                        'message': f'Incident {incident_id} marked as resolved'}
+            except Exception as e:
+                logger.error(f"[IR] resolve_incident DB error: {e}")
+                session.close()
+        # fallback
+        if incident_id not in _incidents_fallback:
             return {'success': False, 'error': f'Incident {incident_id} not found'}
-
-        _incidents[incident_id].status = IRStatus.RESOLVED
-        _incidents[incident_id].notes = notes
-        _incidents[incident_id].updated_at = datetime.utcnow().isoformat()
-
-        return {
-            'success': True,
-            'incident_id': incident_id,
-            'status': 'resolved',
-            'message': f'Incident {incident_id} marked as resolved'
-        }
+        _incidents_fallback[incident_id].status     = IRStatus.RESOLVED
+        _incidents_fallback[incident_id].notes      = notes
+        _incidents_fallback[incident_id].updated_at = datetime.utcnow().isoformat()
+        return {'success': True, 'incident_id': incident_id, 'status': 'resolved',
+                'message': f'Incident {incident_id} marked as resolved'}
 
     # -------------------------------------------------------------------------
     # HELPERS
     # -------------------------------------------------------------------------
 
+    def _save_incident(self, incident: IRIncident):
+        """Persist an incident to DB, falling back to in-memory dict."""
+        session = _get_db_session()
+        if session:
+            try:
+                from backend.api.models import IRIncident as IRIncidentDB
+                existing = session.query(IRIncidentDB).filter_by(id=incident.incident_id).first()
+                if existing:
+                    existing.status     = incident.status.value if isinstance(incident.status, IRStatus) else incident.status
+                    existing.hunt_type  = incident.hunt_type.value if isinstance(incident.hunt_type, HuntType) else incident.hunt_type
+                    existing.artifacts  = incident.artifacts or {}
+                    existing.notes      = incident.notes or ''
+                    existing.updated_at = datetime.utcnow()
+                else:
+                    session.add(_incident_to_db_row(incident))
+                session.commit()
+                session.close()
+                return
+            except Exception as e:
+                logger.error(f"[IR] _save_incident DB error: {e}")
+                session.close()
+        # fallback to in-memory
+        _incidents_fallback[incident.incident_id] = incident
+
     def _find_incident(self, instance_id: str) -> Optional[IRIncident]:
-        """Find the most recent open incident for an instance"""
+        """Find the most recent non-resolved incident for an instance (DB-backed)."""
+        session = _get_db_session()
+        if session:
+            try:
+                from backend.api.models import IRIncident as IRIncidentDB
+                from sqlalchemy import desc as sa_desc
+                row = (
+                    session.query(IRIncidentDB)
+                    .filter(
+                        IRIncidentDB.instance_id == instance_id,
+                        IRIncidentDB.status != IRStatus.RESOLVED.value,
+                    )
+                    .order_by(sa_desc(IRIncidentDB.created_at))
+                    .first()
+                )
+                session.close()
+                return _db_row_to_incident(row) if row else None
+            except Exception as e:
+                logger.error(f"[IR] _find_incident DB error: {e}")
+                session.close()
+        # fallback
         matches = [
-            i for i in _incidents.values()
+            i for i in _incidents_fallback.values()
             if i.instance_id == instance_id and i.status != IRStatus.RESOLVED
         ]
-        if not matches:
-            return None
-        return sorted(matches, key=lambda x: x.created_at, reverse=True)[0]
+        return sorted(matches, key=lambda x: x.created_at, reverse=True)[0] if matches else None
 
     def _build_install_command(self) -> List[str]:
         """Build SSM shell commands to install Velociraptor agent"""

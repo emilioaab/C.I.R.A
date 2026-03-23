@@ -655,18 +655,16 @@
 
     <div class="content">
 
-        {% if not data %}
-        <!-- ── No Data State ── -->
-        <div class="alert alert-warning">
-            ⚠ No assessment data found. Run the scanner first: <code>python aws_cspm_scanner.py</code>
-        </div>
-
-        {% else %}
-
         <!-- ═══════════════════════════════════════════════════
              SECTION: OVERVIEW
         ════════════════════════════════════════════════════ -->
         <section class="section active" id="section-overview">
+
+        {% if not data %}
+        <div class="alert alert-warning">
+            ⚠ No assessment data found. Run the scanner first: <code>python aws_cspm_scanner.py</code>
+        </div>
+        {% else %}
 
             <!-- Stat Cards -->
             <div class="stats-grid">
@@ -770,6 +768,7 @@
                 </div>
             </div>
 
+        {% endif %} {# end overview if data #}
         </section>
 
 
@@ -777,6 +776,9 @@
              SECTION: FINDINGS
         ════════════════════════════════════════════════════ -->
         <section class="section" id="section-findings">
+        {% if not data %}
+        <div class="empty-state"><div class="empty-icon">⚠</div><p>No assessment data found.</p><p style="margin-top:0.5rem;"><code>python aws_cspm_scanner.py</code></p></div>
+        {% else %}
             <div class="card">
                 <div class="card-header">
                     <div>
@@ -874,6 +876,7 @@
                     </table>
                 </div>
             </div>
+        {% endif %} {# end findings if data #}
         </section>
 
 
@@ -881,7 +884,7 @@
              SECTION: RESOURCES
         ════════════════════════════════════════════════════ -->
         <section class="section" id="section-resources">
-            {% if data.resources %}
+            {% if data and data.resources %}
             <div class="card">
                 <div class="card-header">
                     <div>
@@ -983,7 +986,15 @@
                 </div>
 
                 <div style="padding: 1rem 1.5rem; border-bottom: 1px solid var(--border);">
+                    <div class="filter-bar" style="margin-bottom: 0.6rem;">
+                        <span style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em; margin-right:0.25rem;">Source</span>
+                        <button class="filter-btn active" id="log-src-ALL"        onclick="setLogSource('', this)">All</button>
+                        <button class="filter-btn"        id="log-src-cloudtrail" onclick="setLogSource('cloudtrail', this)">CloudTrail</button>
+                        <button class="filter-btn"        id="log-src-vpc"        onclick="setLogSource('vpc_flow', this)">VPC Flow</button>
+                        <button class="filter-btn"        id="log-src-cloudwatch" onclick="setLogSource('cloudwatch', this)">CloudWatch</button>
+                    </div>
                     <div class="filter-bar">
+                        <span style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.06em; margin-right:0.25rem;">Severity</span>
                         <button class="filter-btn active" id="log-filter-ALL"      onclick="setLogFilter('ALL', this)">All</button>
                         <button class="filter-btn f-critical" id="log-filter-critical" onclick="setLogFilter('critical', this)">Critical</button>
                         <button class="filter-btn f-high"     id="log-filter-high"     onclick="setLogFilter('high', this)">High</button>
@@ -1056,7 +1067,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            {% for finding in data.findings if finding.frameworks %}
+                            {% for finding in (data.findings if data else []) if finding.frameworks %}
                             <tr>
                                 <td><code>{{ finding.check_id }}</code></td>
                                 <td><strong>{{ finding.check_title }}</strong></td>
@@ -1294,14 +1305,13 @@
             </div>
         </section>
 
-        {% endif %} {# end if data #}
 
     </div> <!-- /content -->
 </div> <!-- /main -->
 
 
 <script>
-const API = 'http://localhost:5000/api';
+const API = window.location.origin + '/api';
 
 /* ── Clock ─────────────────────────────────────── */
 function updateClock() {
@@ -1496,10 +1506,18 @@ let logsOffset = 0;
 const logsLimit = 20;
 let logsTotal   = 0;
 let logSeverityFilter = '';
+let logSourceFilter   = '';
+
+function setLogSource(src, btn) {
+    logSourceFilter = src;
+    document.querySelectorAll('[id^="log-src-"]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    loadLogs(0);
+}
 
 function setLogFilter(sev, btn) {
     logSeverityFilter = sev === 'ALL' ? '' : sev;
-    document.querySelectorAll('#section-logs .filter-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('[id^="log-filter-"]').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     loadLogs(0);
 }
@@ -1515,7 +1533,8 @@ async function loadLogs(offset) {
     const tbody = document.getElementById('logs-tbody');
     tbody.innerHTML = '<tr><td colspan="7" class="loading-row">Loading…</td></tr>';
 
-    let url = `${API}/logs?limit=${logsLimit}&offset=${offset}&source=cloudtrail`;
+    let url = `${API}/logs?limit=${logsLimit}&offset=${offset}`;
+    if (logSourceFilter)   url += `&source=${logSourceFilter}`;
     if (logSeverityFilter) url += `&severity=${logSeverityFilter}`;
 
     try {
