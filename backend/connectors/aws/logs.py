@@ -11,11 +11,14 @@ import os
 import time
 import uuid
 from datetime import datetime
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 import logging
 
 from backend.connectors.aws.log_schema import LogRecord, LogSource, LogAction, LogStatus, LogSeverity, LogBatch
 from backend.connectors.aws.log_config import LogConfig, load_environment
+from backend.connectors.aws.log_format import (
+    format_message, escalate_severity, classify_ip,
+)
 
 # ============================================================================
 # CUSTOM JSON ENCODER - Handle datetime objects
@@ -116,24 +119,59 @@ class CloudTrailCollector:
             if isinstance(event_time, datetime):
                 event_time = event_time.isoformat()
 
-            event_name = event.get('EventName', 'Unknown')
+            event_name   = event.get('EventName', 'Unknown')
             event_source = event.get('EventSource', 'unknown')
-            username = event.get('Username', 'unknown')
+            username     = event.get('Username', 'unknown')
 
             try:
-                cloud_trail_event = json.loads(event.get('CloudTrailEvent', '{}'))
+                cte = json.loads(event.get('CloudTrailEvent', '{}'))
             except Exception:
-                cloud_trail_event = {}
+                cte = {}
 
-            resources = event.get('Resources', [])
-            resource = resources[0] if resources else {}
-            resource_id = resource.get('ResourceName', resource.get('ARN', 'unknown'))
-            resource_type = resource.get('ResourceType', 'unknown')
+            # principal: prefer the CloudTrail userIdentity over the
+            # paged-event Username, so assumed-role chains aren't lost.
+            user_identity   = cte.get('userIdentity', {}) or {}
+            ui_type         = (user_identity.get('type') or '').lower()
+            ui_arn          = user_identity.get('arn') or ''
+            ui_username     = user_identity.get('userName') or username
+            ui_invoked_by   = user_identity.get('invokedBy')   # e.g. 'cloudformation.amazonaws.com'
+            session_ctx     = (user_identity.get('sessionContext') or {}).get('sessionIssuer', {}) or {}
+            session_role    = session_ctx.get('userName') or ''
 
-            error_code = cloud_trail_event.get('errorCode')
-            source_ip = cloud_trail_event.get('sourceIPAddress', '')
+            if ui_type == 'root' or username == 'root':
+                principal      = 'root'
+                principal_type = 'root'
+            elif ui_type == 'assumedrole' and ui_arn:
+                principal      = ui_arn
+                principal_type = 'assumed-role'
+            elif ui_type == 'iamuser' and ui_arn:
+                principal      = ui_arn
+                principal_type = 'iam-user'
+            elif ui_type in ('awsservice', 'service') and ui_invoked_by:
+                principal      = ui_invoked_by
+                principal_type = 'aws-service'
+            else:
+                principal      = ui_arn or ui_username or username or 'unknown'
+                principal_type = ui_type or 'unknown'
 
-            status = LogStatus.FAILURE if error_code else LogStatus.SUCCESS
+            # resource
+            resources     = event.get('Resources', [])
+            resource      = resources[0] if resources else {}
+            resource_id   = resource.get('ResourceName') or resource.get('ARN') or ''
+            resource_type = resource.get('ResourceType') or ''
+
+            # network / context
+            source_ip     = cte.get('sourceIPAddress', '') or ''
+            user_agent    = (cte.get('userAgent') or '').strip()
+            error_code    = cte.get('errorCode')
+            error_message = cte.get('errorMessage')
+            mfa_used      = None
+            mfa_hint = ((user_identity.get('sessionContext') or {})
+                        .get('attributes') or {}).get('mfaAuthenticated')
+            if isinstance(mfa_hint, str):
+                mfa_used = mfa_hint.lower() == 'true'
+
+            status  = LogStatus.FAILURE if error_code else LogStatus.SUCCESS
             service = LogConfig.get_service_name(event_source)
 
             action_str = LogConfig.get_action(event_name)
@@ -142,15 +180,35 @@ class CloudTrailCollector:
             except KeyError:
                 action = LogAction.OTHER
 
-            severity_str = LogConfig.get_severity_for_action(error_code if error_code else event_name)
+            base_sev_str = LogConfig.get_severity_for_action(error_code or event_name)
+            sev_str      = escalate_severity(
+                base_sev_str, src_ip=source_ip, principal=principal, mfa_used=mfa_used,
+            )
             try:
-                severity = LogSeverity[severity_str.upper()]
+                severity = LogSeverity[sev_str.upper()]
             except KeyError:
                 severity = LogSeverity.INFO
 
-            message = event_name
-            if error_code:
-                message += f" (Error: {error_code})"
+            # analyst-grade message
+            extra: Dict[str, Any] = {}
+            if session_role and ui_type == 'assumedrole':
+                extra['via_role'] = session_role
+            if ui_invoked_by and ui_type not in ('awsservice', 'service'):
+                extra['invoked_by'] = ui_invoked_by
+
+            message = format_message(
+                service=service,
+                action=event_name,
+                status=status.value,
+                principal=principal,
+                src_ip=source_ip if source_ip and not source_ip.endswith('.amazonaws.com') else None,
+                user_agent=user_agent,
+                mfa_used=mfa_used,
+                error_code=error_code,
+                error_message=error_message if not error_code else None,
+                resource_id=resource_id,
+                extra=extra,
+            )
 
             return LogRecord(
                 timestamp=event_time,
@@ -161,14 +219,15 @@ class CloudTrailCollector:
                 action=action,
                 status=status,
                 severity=severity,
-                resource_id=resource_id,
-                resource_type=resource_type,
-                principal=username,
-                principal_type='iam-user',
-                src_ip=source_ip,
+                resource_id=resource_id or 'unknown',
+                resource_type=resource_type or 'unknown',
+                principal=principal,
+                principal_type=principal_type,
+                src_ip=source_ip or None,
+                user_agent=user_agent or None,
                 message=message,
                 error_code=error_code,
-                raw=event
+                raw=event,
             )
 
         except Exception as e:
@@ -234,7 +293,7 @@ class VPCFlowCollector:
         else:
             logger.warning(
                 "No VPC Flow Log groups found. "
-                "Enable VPC Flow Logs → CloudWatch to collect network traffic data."
+                "Enable VPC Flow Logs to CloudWatch to collect network traffic data."
             )
 
         return found
@@ -313,9 +372,38 @@ class VPCFlowCollector:
             if log_status in ('SKIPDATA', 'NODATA'):
                 return None
 
-            status = LogStatus.SUCCESS if action_str == 'ACCEPT' else LogStatus.FAILURE
+            status      = LogStatus.SUCCESS if action_str == 'ACCEPT' else LogStatus.FAILURE
             action_enum = LogAction.ACCEPTED if action_str == 'ACCEPT' else LogAction.REJECTED
-            severity = LogSeverity.INFO if action_str == 'ACCEPT' else LogSeverity.MEDIUM
+
+            # Severity escalates if either end of the flow is a known-bad IP.
+            # Most flows are benign; the noise floor of VPC logs is huge, so
+            # only intel-tagged peers escalate above INFO.
+            base_sev = 'info' if action_str == 'ACCEPT' else 'medium'
+            for peer in (src_ip, dst_ip):
+                tags = classify_ip(peer)
+                if 'tor-exit' in tags or 'known-c2' in tags or 'mining-pool' in tags:
+                    base_sev = 'high'
+                    break
+            try:
+                severity = LogSeverity[base_sev.upper()]
+            except KeyError:
+                severity = LogSeverity.INFO
+
+            soc_msg = format_message(
+                service='vpc',
+                action='Flow',
+                status=status.value,
+                principal=interface_id,
+                src_ip=src_ip,
+                resource_id=f"{dst_ip}:{dst_port}",
+                extra={
+                    'src_port':  src_port,
+                    'proto':     parts[7],
+                    'pkts':      parts[8] if len(parts) > 8 else '',
+                    'bytes':     parts[9] if len(parts) > 9 else '',
+                    'verdict':   action_str,
+                },
+            )
 
             return LogRecord(
                 timestamp=timestamp,
@@ -332,12 +420,175 @@ class VPCFlowCollector:
                 principal_type='eni',
                 src_ip=src_ip,
                 dst_ip=dst_ip,
-                message=f"VPC Flow: {src_ip}:{src_port} → {dst_ip}:{dst_port} ({action_str})",
-                raw={'flow_log': message}
+                message=soc_msg,
+                raw={'flow_log': message},
             )
 
         except Exception as e:
             logger.debug(f"Error normalizing VPC Flow Log: {e}")
+            return None
+
+
+# ============================================================================
+# CLOUDWATCH LOGS COLLECTOR
+# ============================================================================
+
+class CloudWatchCollector:
+    """
+    Collect recent log events from CloudWatch Logs application log groups.
+
+    Free-tier safe:
+      - Uses filter_log_events API (free within AWS free-tier limits)
+      - Reads only existing log groups - does NOT create or enable anything
+      - Limited to Lambda / ECS / EC2 application groups (not VPC flow)
+      - Caps at 20 log groups and LOG_PAGE_SIZE events per group
+    """
+
+    # Prefixes of CloudWatch log groups we consider interesting
+    INTERESTING_PREFIXES = (
+        '/aws/lambda/',
+        '/aws/ecs/',
+        '/aws/eks/',
+        '/aws/rds/',
+        '/aws/codebuild/',
+        '/var/log/',
+        '/aws/elasticbeanstalk/',
+    )
+
+    def __init__(self, region: str = None):
+        self.region      = region or LogConfig.get_primary_region()
+        self.environment = LogConfig.get_environment()
+        self.client      = boto3.client('logs', region_name=self.region)
+        self.account     = self._get_account_id()
+
+    def _get_account_id(self) -> str:
+        try:
+            return boto3.client('sts').get_caller_identity()['Account']
+        except Exception:
+            return 'unknown'
+
+    def _discover_log_groups(self) -> List[str]:
+        """List CloudWatch log groups that match interesting service prefixes."""
+        found = []
+        try:
+            paginator = self.client.get_paginator('describe_log_groups')
+            for page in paginator.paginate():
+                for group in page.get('logGroups', []):
+                    name = group['logGroupName']
+                    if any(name.startswith(p) for p in self.INTERESTING_PREFIXES):
+                        found.append(name)
+                        if len(found) >= 20:      # stay well within free-tier
+                            return found
+        except Exception as e:
+            logger.warning(f"CloudWatch: Could not list log groups: {e}")
+        if found:
+            logger.info(f"CloudWatch: found {len(found)} interesting log group(s)")
+        else:
+            logger.info("CloudWatch: No Lambda/ECS/RDS log groups found (nothing to collect)")
+        return found
+
+    def collect_logs(self) -> List[LogRecord]:
+        """Collect recent application log events from discovered CloudWatch groups."""
+        logger.info(f"[{self.environment.upper()}] Collecting CloudWatch application logs...")
+
+        records    = []
+        log_groups = _with_retry(self._discover_log_groups)
+
+        if not log_groups:
+            return records
+
+        start_ms  = int(LogConfig.get_start_time().timestamp() * 1000)
+        end_ms    = int(LogConfig.get_end_time().timestamp()   * 1000)
+        page_size = min(LogConfig.get_page_size(), 100)   # CW API max = 10 000, keep it small
+
+        for log_group in log_groups:
+            try:
+                response = _with_retry(lambda lg=log_group: self.client.filter_log_events(
+                    logGroupName=lg,
+                    startTime=start_ms,
+                    endTime=end_ms,
+                    limit=page_size,
+                ))
+                for event in response.get('events', []):
+                    record = self._normalize_event(event, log_group)
+                    if record:
+                        records.append(record)
+            except Exception as e:
+                logger.debug(f"CloudWatch: Error reading {log_group}: {e}")
+
+        logger.info(f"[{self.environment.upper()}] CloudWatch: {len(records)} events collected")
+        return records
+
+    def _normalize_event(self, event: Dict, log_group: str) -> Optional[LogRecord]:
+        """Convert a CloudWatch log event to a normalised LogRecord."""
+        try:
+            ts      = datetime.fromtimestamp(event['timestamp'] / 1000).isoformat()
+            raw_msg = event.get('message', '').strip()
+            # 500 chars used to drop full stack traces / SQL statements that
+            # are exactly what an analyst needs. 4000 fits ~50 lines and stays
+            # well under PostgreSQL TOAST thresholds.
+            message = raw_msg[:4000]
+
+            # Derive service from the log group path
+            service = 'cloudwatch'
+            for prefix, svc in (
+                ('/aws/lambda/',           'lambda'),
+                ('/aws/ecs/',              'ecs'),
+                ('/aws/rds/',              'rds'),
+                ('/aws/eks/',              'eks'),
+                ('/aws/codebuild/',        'codebuild'),
+                ('/aws/elasticbeanstalk/', 'elasticbeanstalk'),
+            ):
+                if prefix in log_group:
+                    service = svc
+                    break
+
+            # Severity inference: order matters - fatal beats error beats warn.
+            msg_lower = message.lower()
+            severity, status = LogSeverity.INFO, LogStatus.SUCCESS
+            if any(w in msg_lower for w in ('fatal', 'critical', 'panic', 'segfault')):
+                severity, status = LogSeverity.CRITICAL, LogStatus.FAILURE
+            elif any(w in msg_lower for w in ('error', 'exception', 'traceback', 'stack trace')):
+                severity, status = LogSeverity.HIGH, LogStatus.FAILURE
+            elif any(w in msg_lower for w in ('denied', 'unauthorized', 'forbidden', '403', '401')):
+                severity, status = LogSeverity.HIGH, LogStatus.FAILURE
+            elif any(w in msg_lower for w in ('warn', 'warning', 'timeout', 'retrying', 'throttl')):
+                severity = LogSeverity.MEDIUM
+
+            # First non-blank line is what scrolls past in a SIEM.
+            first_line = next((ln for ln in raw_msg.splitlines() if ln.strip()), raw_msg)[:240]
+            soc_msg = format_message(
+                service=service,
+                action='LogEvent',
+                status=status.value,
+                principal=service,
+                resource_id=log_group,
+                extra={'msg': first_line, 'stream': event.get('logStreamName', '')},
+            )
+
+            return LogRecord(
+                timestamp=ts,
+                source=LogSource.CLOUDWATCH,
+                account=self.account,
+                region=self.region,
+                service=service,
+                action=LogAction.OTHER,
+                status=status,
+                severity=severity,
+                resource_id=log_group,
+                resource_type='log-group',
+                principal=service,
+                principal_type='aws-service',
+                message=soc_msg,
+                raw={
+                    'log_group':  log_group,
+                    'log_stream': event.get('logStreamName', ''),
+                    'event_id':   event.get('eventId', ''),
+                    'full_message': message,
+                },
+            )
+        except Exception as e:
+            logger.debug(f"CloudWatch normalize error: {e}")
             return None
 
 
@@ -455,6 +706,22 @@ class GuardDutyCollector:
                     .get('RemoteIpDetails', {}).get('IpAddressV4')
             )
 
+            title = finding.get('Title', 'Unknown finding')
+            soc_msg = format_message(
+                service='guardduty',
+                action=finding.get('Type', 'Finding').split(':')[-1] or 'Finding',
+                status='failure',
+                principal=finding.get('AccountId', self.account),
+                src_ip=src_ip,
+                resource_id=resource_id or 'unknown',
+                extra={
+                    'gd_severity': gd_severity,
+                    'count':       finding.get('Service', {}).get('Count'),
+                    'title':       title,
+                },
+                extra_tags=['guardduty'],
+            )
+
             return LogRecord(
                 timestamp=finding.get('UpdatedAt', datetime.utcnow().isoformat()),
                 source=LogSource.CLOUDTRAIL,
@@ -467,10 +734,10 @@ class GuardDutyCollector:
                 resource_id=resource_id or 'unknown',
                 resource_type=resource_type,
                 principal=finding.get('AccountId', self.account),
-                principal_type='unknown',
+                principal_type='aws-account',
                 src_ip=src_ip,
-                message=f"[GuardDuty] {finding.get('Title', 'Unknown finding')}",
-                raw=finding
+                message=soc_msg,
+                raw=finding,
             )
 
         except Exception as e:
@@ -529,6 +796,13 @@ class LogCollector:
                 self.all_records.extend(records)
             except Exception as e:
                 logger.error(f"VPC Flow Logs collection failed: {e}")
+
+        if 'cloudwatch' in enabled_sources:
+            try:
+                records = CloudWatchCollector(region=self.region).collect_logs()
+                self.all_records.extend(records)
+            except Exception as e:
+                logger.error(f"CloudWatch collection failed: {e}")
 
         if 'guardduty' in enabled_sources and LogConfig.is_guardduty_enabled():
             try:

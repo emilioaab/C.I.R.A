@@ -71,3 +71,19 @@ instance/
 .cache/
 .tmp/
 *.bak
+
+# Velociraptor — generated configs contain CA / API client private keys.
+# Never commit these. velo/ holds them plus the on-disk datastore.
+velo/server.config.yaml
+velo/client.config.yaml
+velo/api.config.yaml
+velo/*.writeback.yaml
+velo/data/
+velo/files/
+velo/logs/
+velo/server.stdout
+velo/server.stderr
+velo/client.stdout
+velo/client.stderr
+velo/err.log
+velo/*.err
