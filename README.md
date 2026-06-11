@@ -1,9 +1,9 @@
-# C.I.R.A — Cloud Incident Response Analyzer
+# C.I.R.A - Cloud Incident Response Analyzer
 
 > Cloud security monitoring and automated incident response for AWS environments.
 > Bridges the gap between CSPM (static posture management) and IR (dynamic response).
 
-**Final Project — Shamoon College of Engineering (SCE), Beer Sheva**
+**Final Project - Shamoon College of Engineering (SCE), Beer Sheva**
 In collaboration with the **National Cyber Directorate of Israel**
 
 **Team:** Diana Yakimov · Emil Abdumelikov
@@ -34,7 +34,7 @@ In collaboration with the **National Cyber Directorate of Israel**
 
 ## Phases
 
-### Phase 1 — AWS Security Assessment (CSPM)
+### Phase 1 - AWS Security Assessment (CSPM)
 Scans the AWS account for security misconfigurations:
 
 | Check | Service | Severity |
@@ -52,24 +52,24 @@ Scans the AWS account for security misconfigurations:
 
 Findings are mapped to compliance frameworks: **CIS, GDPR, HIPAA, PCI-DSS**.
 
-### Phase 2 — Log Collection & Normalization
+### Phase 2 - Log Collection & Normalization
 Collects and normalizes logs from multiple sources into a unified schema:
 
 | Source | Free Tier | Notes |
 |--------|-----------|-------|
-| CloudTrail | ✓ Free | Uses `lookup_events` API — no trail setup needed |
-| VPC Flow Logs | ✓ Free* | Reads existing CloudWatch groups — *storage costs apply |
-| CloudWatch Logs | ✓ Free | Lambda, ECS, RDS, EKS application logs |
-| GuardDuty | ⚠ Trial | 30-day free trial — optional, off by default |
+| CloudTrail | Free | Uses `lookup_events` API - no trail setup needed |
+| VPC Flow Logs | Free* | Reads existing CloudWatch groups - *storage costs apply |
+| CloudWatch Logs | Free | Lambda, ECS, RDS, EKS application logs |
+| GuardDuty | Trial | 30-day free trial - optional, off by default |
 
-### Phase 3 — Incident Response (Velociraptor)
+### Phase 3 - Incident Response (Velociraptor)
 When a critical finding is detected, deploy a forensic agent and collect artifacts:
 
-1. `POST /api/ir/deploy/<instance_id>` — deploy Velociraptor via AWS SSM
-2. `POST /api/ir/hunt/<instance_id>` — run VQL hunt (quick / full / network / processes)
-3. `GET /api/ir/results/<instance_id>` — retrieve forensic artifacts
+1. `POST /api/ir/deploy/<instance_id>` - deploy Velociraptor via AWS SSM
+2. `POST /api/ir/hunt/<instance_id>` - run VQL hunt (quick / full / network / processes)
+3. `GET /api/ir/results/<instance_id>` - retrieve forensic artifacts
 
-Operates in **simulation mode** when `VELOCIRAPTOR_URL` is not set — useful for demos.
+Operates in **simulation mode** when `VELOCIRAPTOR_URL` is not set - useful for demos.
 
 ### Anomaly Detection Engine
 8 detection rules that run locally against the collected logs (zero extra AWS cost):
@@ -83,7 +83,7 @@ Operates in **simulation mode** when `VELOCIRAPTOR_URL` is not set — useful fo
 | ANOM_005 | ≥5 access denials / hour | MEDIUM |
 | ANOM_006 | Security group opened to 0.0.0.0/0 | HIGH |
 | ANOM_007 | ≥50 API calls from one principal / hour | MEDIUM |
-| ANOM_008 | IAM resource created outside 07:00–20:00 UTC | MEDIUM |
+| ANOM_008 | IAM resource created outside 07:00-20:00 UTC | MEDIUM |
 
 ---
 
@@ -153,7 +153,7 @@ DB_PASSWORD=your-password
 # API Authentication (leave empty to disable)
 CIRA_API_KEY=
 
-# Velociraptor IR (optional — leave empty for simulation mode)
+# Velociraptor IR (optional - leave empty for simulation mode)
 VELOCIRAPTOR_URL=
 VELOCIRAPTOR_API_KEY=
 ```
@@ -202,7 +202,7 @@ python api.py
 | Overview | Stats, severity charts, top findings |
 | Findings | All security checks with filter/search |
 | Resources | EC2, S3, RDS, IAM, ELB inventory |
-| IR Incidents | Phase 3 — deploy agents, run hunts, view artifacts |
+| IR Incidents | Phase 3 - deploy agents, run hunts, view artifacts |
 | Anomalies | Detection alerts with acknowledge/resolve workflow |
 | Activity Logs | CloudTrail + application logs |
 | Compliance | CIS / GDPR / HIPAA / PCI-DSS progress |
@@ -222,7 +222,7 @@ Leave it empty to disable auth (development mode).
 # Install test dependencies
 pip install pytest
 
-# Run all tests (uses SQLite in-memory — no AWS or PostgreSQL required)
+# Run all tests (uses SQLite in-memory - no AWS or PostgreSQL required)
 pytest tests/ -v
 ```
 

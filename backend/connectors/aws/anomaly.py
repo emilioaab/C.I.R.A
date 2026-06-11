@@ -2,17 +2,17 @@
 C.I.R.A Anomaly Detection Engine
 
 Runs rule-based detection against the log_events table already in the DB.
-100% free-tier safe — no additional AWS API calls needed.
+100% free-tier safe - no additional AWS API calls needed.
 
 Rules implemented:
-  ANOM_001 — Root account activity
-  ANOM_002 — Brute-force login attempts (>3 failures / hour)
-  ANOM_003 — CloudTrail logging disabled (StopLogging / DeleteTrail)
-  ANOM_004 — Admin IAM policy attached
-  ANOM_005 — Access-denied spike (>5 denials / hour per principal)
-  ANOM_006 — Security group opened to internet (0.0.0.0/0)
-  ANOM_007 — High API call volume (>50 calls / hour per principal)
-  ANOM_008 — IAM user/role created outside business hours
+  ANOM_001 - Root account activity
+  ANOM_002 - Brute-force login attempts (>3 failures / hour)
+  ANOM_003 - CloudTrail logging disabled (StopLogging / DeleteTrail)
+  ANOM_004 - Admin IAM policy attached
+  ANOM_005 - Access-denied spike (>5 denials / hour per principal)
+  ANOM_006 - Security group opened to internet (0.0.0.0/0)
+  ANOM_007 - High API call volume (>50 calls / hour per principal)
+  ANOM_008 - IAM user/role created outside business hours
 
 Usage:
     from backend.connectors.aws.anomaly import AnomalyDetector
@@ -25,7 +25,10 @@ import os
 import uuid
 import logging
 from datetime import datetime, timedelta
-from typing import List, Dict, Optional
+from zoneinfo import ZoneInfo
+_IL = ZoneInfo('Asia/Jerusalem')
+def _now_il(): return datetime.now(_IL)
+from typing import List, Dict
 
 from sqlalchemy import create_engine, func, desc
 from sqlalchemy.orm import sessionmaker, Session
@@ -74,8 +77,9 @@ class AnomalyDetector:
 
     def __init__(self, session: Session = None):
         self.session = session or _get_default_session()
+        self._new_alerts: list = []   # populated by run_all(), read by auto-IR trigger
 
-    # ── Helpers ──────────────────────────────────────────────────────────────
+    # Helpers
 
     def _already_alerted(self, rule_id: str, principal: str, hours: int = 24) -> bool:
         """Return True if an open/acknowledged alert for this rule+principal exists recently."""
@@ -114,18 +118,20 @@ class AnomalyDetector:
             principal=principal,
             resource_id=resource_id,
             status='open',
-            detected_at=datetime.utcnow(),
+            detected_at=_now_il(),
         )
         self.session.add(alert)
+        self._new_alerts.append(alert)
         return alert
 
-    # ── Orchestrator ─────────────────────────────────────────────────────────
+    # Orchestrator
 
     def run_all(self) -> int:
         """
         Run every detection rule, persist new alerts, return count of new alerts.
-        Safe to call repeatedly — deduplication prevents duplicates.
+        Safe to call repeatedly - deduplication prevents duplicates.
         """
+        self._new_alerts = []   # reset for this run
         rules = [
             self._rule_root_usage,
             self._rule_failed_logins,
@@ -153,11 +159,11 @@ class AnomalyDetector:
 
         return total_new
 
-    # ── Rules ─────────────────────────────────────────────────────────────────
+    # Rules
 
     def _rule_root_usage(self) -> int:
         """
-        ANOM_001 — Root account activity.
+        ANOM_001 - Root account activity.
         Root should never be used for day-to-day operations.
         Free tier: queries log_events table only.
         """
@@ -181,16 +187,13 @@ class AnomalyDetector:
                 rule_id='ANOM_001',
                 rule_name='Root Account Activity',
                 severity='critical',
-                description=(
-                    f'Root account performed "{event.action}" on {event.service}. '
-                    'AWS best practice: never use root for routine operations.'
-                ),
+                description=f'Root account performed "{event.action}" on {event.service}.',
                 evidence={
-                    'event_id':  event.id,
-                    'action':    event.action,
-                    'service':   event.service,
-                    'timestamp': event.timestamp.isoformat(),
-                    'message':   event.message,
+                    'triggering_event_ids': [event.id],
+                    'action':         event.action,
+                    'service':        event.service,
+                    'timestamp':      event.timestamp.isoformat(),
+                    'recommendation': 'Confirm this was an authorized break-glass action; if not, rotate root credentials and review the full session.',
                 },
                 principal=event.principal,
                 resource_id=event.resource_id or '',
@@ -200,7 +203,7 @@ class AnomalyDetector:
 
     def _rule_failed_logins(self) -> int:
         """
-        ANOM_002 — Multiple failed console login attempts (≥3 in last hour).
+        ANOM_002 - Multiple failed console login attempts (≥3 in last hour).
         Indicates brute-force or credential-stuffing.
         """
         from backend.api.models import LogEvent
@@ -222,15 +225,24 @@ class AnomalyDetector:
         for principal, fail_count in rows:
             if self._already_alerted('ANOM_002', principal, hours=1):
                 continue
+            ev_ids = [r[0] for r in (
+                self.session.query(LogEvent.id)
+                .filter(LogEvent.timestamp >= since, LogEvent.action == 'login',
+                        LogEvent.status == 'failure', LogEvent.principal == principal)
+                .order_by(desc(LogEvent.timestamp)).limit(25).all()
+            )]
             self._save_alert(
                 rule_id='ANOM_002',
                 rule_name='Brute Force Login Attempt',
                 severity='high',
-                description=(
-                    f'{fail_count} failed login attempt(s) for "{principal}" in the last hour. '
-                    'Possible credential brute-force or password spray attack.'
-                ),
-                evidence={'principal': principal, 'failure_count': fail_count, 'window': '1 hour'},
+                description=f'{fail_count} failed console logins for "{principal}" within 1 hour.',
+                evidence={
+                    'triggering_event_ids': ev_ids,
+                    'principal':      principal,
+                    'failure_count':  fail_count,
+                    'window':         '1 hour',
+                    'recommendation': 'Check the source IPs; if external or unfamiliar, force a password reset and enforce MFA for this principal.',
+                },
                 principal=principal,
             )
             count += 1
@@ -238,7 +250,7 @@ class AnomalyDetector:
 
     def _rule_cloudtrail_disabled(self) -> int:
         """
-        ANOM_003 — CloudTrail logging stopped or trail deleted.
+        ANOM_003 - CloudTrail logging stopped or trail deleted.
         A common first step attackers take to avoid leaving evidence.
         """
         from backend.api.models import LogEvent
@@ -265,15 +277,12 @@ class AnomalyDetector:
                 rule_id='ANOM_003',
                 rule_name='CloudTrail Logging Disabled',
                 severity='critical',
-                description=(
-                    f'CloudTrail logging was disabled by "{event.principal}". '
-                    'This is a common attacker technique to evade detection.'
-                ),
+                description=f'CloudTrail logging stopped or trail deleted by "{event.principal}".',
                 evidence={
-                    'event_id':  event.id,
-                    'action':    event.action,
-                    'message':   msg,
-                    'timestamp': event.timestamp.isoformat(),
+                    'triggering_event_ids': [event.id],
+                    'action':         event.action,
+                    'timestamp':      event.timestamp.isoformat(),
+                    'recommendation': 'Re-enable the trail now; treat all activity since this event as unlogged and investigate the principal.',
                 },
                 principal=event.principal,
                 resource_id=event.resource_id or '',
@@ -283,8 +292,8 @@ class AnomalyDetector:
 
     def _rule_iam_admin_attach(self) -> int:
         """
-        ANOM_004 — Administrator-level IAM policy attached to a user or role.
-        Grants full AWS access — should be rare and reviewed.
+        ANOM_004 - Administrator-level IAM policy attached to a user or role.
+        Grants full AWS access - should be rare and reviewed.
         """
         from backend.api.models import LogEvent
         since = datetime.utcnow() - timedelta(hours=24)
@@ -313,14 +322,15 @@ class AnomalyDetector:
                 rule_name='Admin IAM Policy Attached',
                 severity='high',
                 description=(
-                    f'An administrator-level IAM policy was attached by "{event.principal}". '
-                    'This grants unrestricted AWS access and should be reviewed immediately.'
+                    f'Admin-level IAM policy attached to {event.resource_id or "a principal"} '
+                    f'by "{event.principal}".'
                 ),
                 evidence={
-                    'event_id':  event.id,
-                    'action':    event.action,
-                    'resource':  event.resource_id,
-                    'timestamp': event.timestamp.isoformat(),
+                    'triggering_event_ids': [event.id],
+                    'action':         event.action,
+                    'resource':       event.resource_id,
+                    'timestamp':      event.timestamp.isoformat(),
+                    'recommendation': 'Verify the grant was approved; if not, detach the policy and review what the principal did since.',
                 },
                 principal=event.principal,
                 resource_id=event.resource_id or '',
@@ -330,7 +340,7 @@ class AnomalyDetector:
 
     def _rule_access_denied_spike(self) -> int:
         """
-        ANOM_005 — Access-denied spike (≥5 denials in 1 hour per principal).
+        ANOM_005 - Access-denied spike (≥5 denials in 1 hour per principal).
         Indicates possible credential misuse or permission misconfiguration.
         """
         from backend.api.models import LogEvent
@@ -351,15 +361,24 @@ class AnomalyDetector:
         for principal, deny_count in rows:
             if self._already_alerted('ANOM_005', principal, hours=1):
                 continue
+            ev_ids = [r[0] for r in (
+                self.session.query(LogEvent.id)
+                .filter(LogEvent.timestamp >= since, LogEvent.action == 'access_denied',
+                        LogEvent.principal == principal)
+                .order_by(desc(LogEvent.timestamp)).limit(25).all()
+            )]
             self._save_alert(
                 rule_id='ANOM_005',
                 rule_name='Access Denied Spike',
                 severity='medium',
-                description=(
-                    f'{deny_count} access-denied events for "{principal}" in the last hour. '
-                    'This could indicate stolen credentials, a misconfigured role, or active reconnaissance.'
-                ),
-                evidence={'principal': principal, 'denial_count': deny_count, 'window': '1 hour'},
+                description=f'{deny_count} access-denied events for "{principal}" within 1 hour.',
+                evidence={
+                    'triggering_event_ids': ev_ids,
+                    'principal':      principal,
+                    'denial_count':   deny_count,
+                    'window':         '1 hour',
+                    'recommendation': 'Likely reconnaissance or a misconfigured role - check which APIs were denied and the source.',
+                },
                 principal=principal,
             )
             count += 1
@@ -367,7 +386,7 @@ class AnomalyDetector:
 
     def _rule_sg_opened(self) -> int:
         """
-        ANOM_006 — Security group modified to allow 0.0.0.0/0 (open to internet).
+        ANOM_006 - Security group modified to allow 0.0.0.0/0 (open to internet).
         Directly exposes resources to the public internet.
         """
         from backend.api.models import LogEvent
@@ -393,19 +412,17 @@ class AnomalyDetector:
                 continue
             if self._already_alerted('ANOM_006', event.principal):
                 continue
+            sg_label = f'Security group {event.resource_id}' if event.resource_id else 'A security group'
             self._save_alert(
                 rule_id='ANOM_006',
                 rule_name='Security Group Opened to Internet',
                 severity='high',
-                description=(
-                    f'Security group modified to allow traffic from 0.0.0.0/0 by "{event.principal}". '
-                    'This exposes the resource to the entire internet.'
-                ),
+                description=f'{sg_label} opened to 0.0.0.0/0 by "{event.principal}".',
                 evidence={
-                    'event_id':  event.id,
-                    'resource':  event.resource_id,
-                    'message':   event.message,
-                    'timestamp': event.timestamp.isoformat(),
+                    'triggering_event_ids': [event.id],
+                    'resource':       event.resource_id,
+                    'timestamp':      event.timestamp.isoformat(),
+                    'recommendation': 'Restrict the rule to known CIDRs; check what is attached to this SG and whether it was reached from the internet.',
                 },
                 principal=event.principal,
                 resource_id=event.resource_id or '',
@@ -415,7 +432,7 @@ class AnomalyDetector:
 
     def _rule_api_call_spike(self) -> int:
         """
-        ANOM_007 — Unusually high API call volume (≥50 calls / hour per principal).
+        ANOM_007 - Unusually high API call volume (≥50 calls / hour per principal).
         Could indicate automated scanning, data enumeration, or exfiltration prep.
         """
         from backend.api.models import LogEvent
@@ -433,15 +450,23 @@ class AnomalyDetector:
         for principal, call_count in rows:
             if self._already_alerted('ANOM_007', principal, hours=1):
                 continue
+            ev_ids = [r[0] for r in (
+                self.session.query(LogEvent.id)
+                .filter(LogEvent.timestamp >= since, LogEvent.principal == principal)
+                .order_by(desc(LogEvent.timestamp)).limit(25).all()
+            )]
             self._save_alert(
                 rule_id='ANOM_007',
                 rule_name='Abnormal API Call Volume',
                 severity='medium',
-                description=(
-                    f'{call_count} API calls from "{principal}" in the last hour. '
-                    'High call volume can indicate automated scanning, enumeration, or data exfiltration.'
-                ),
-                evidence={'principal': principal, 'call_count': call_count, 'window': '1 hour'},
+                description=f'{call_count} API calls from "{principal}" within 1 hour.',
+                evidence={
+                    'triggering_event_ids': ev_ids,
+                    'principal':      principal,
+                    'call_count':     call_count,
+                    'window':         '1 hour',
+                    'recommendation': 'Tell automation apart from enumeration/exfil - review which services and resources were touched.',
+                },
                 principal=principal,
             )
             count += 1
@@ -449,7 +474,7 @@ class AnomalyDetector:
 
     def _rule_iam_created_off_hours(self) -> int:
         """
-        ANOM_008 — IAM user or role created outside business hours (before 07:00 or after 20:00 UTC).
+        ANOM_008 - IAM user or role created outside business hours (before 07:00 or after 20:00 UTC).
         After-hours provisioning is an indicator of unauthorized access.
         """
         from backend.api.models import LogEvent
@@ -469,7 +494,7 @@ class AnomalyDetector:
         count = 0
         for event in events:
             hour = event.timestamp.hour
-            if 7 <= hour <= 20:          # inside business hours — not suspicious
+            if 7 <= hour <= 20:          # inside business hours - not suspicious
                 continue
             if self._already_alerted('ANOM_008', event.principal):
                 continue
@@ -478,15 +503,16 @@ class AnomalyDetector:
                 rule_name='IAM Resource Created Off-Hours',
                 severity='medium',
                 description=(
-                    f'IAM {event.resource_type or "resource"} created at {event.timestamp.strftime("%H:%M UTC")} '
-                    f'by "{event.principal}". After-hours IAM provisioning is an indicator of unauthorized access.'
+                    f'IAM {event.resource_type or "resource"} created at '
+                    f'{event.timestamp.strftime("%H:%M UTC")} (off-hours) by "{event.principal}".'
                 ),
                 evidence={
-                    'event_id':   event.id,
-                    'action':     event.action,
-                    'resource':   event.resource_id,
-                    'hour_utc':   hour,
-                    'timestamp':  event.timestamp.isoformat(),
+                    'triggering_event_ids': [event.id],
+                    'action':         event.action,
+                    'resource':       event.resource_id,
+                    'hour_utc':       hour,
+                    'timestamp':      event.timestamp.isoformat(),
+                    'recommendation': 'Confirm with the owning team; off-hours provisioning often follows credential compromise.',
                 },
                 principal=event.principal,
                 resource_id=event.resource_id or '',
@@ -494,7 +520,7 @@ class AnomalyDetector:
             count += 1
         return count
 
-    # ── Query helpers ─────────────────────────────────────────────────────────
+    # Query helpers
 
     def get_alerts(self, status: str = 'open', limit: int = 50) -> List[Dict]:
         """Return anomaly alerts, newest first."""
@@ -539,7 +565,7 @@ class AnomalyDetector:
         if not alert:
             return False
         alert.status = 'resolved'
-        alert.resolved_at = datetime.utcnow()
+        alert.resolved_at = _now_il()
         self.session.commit()
         return True
 
@@ -551,7 +577,7 @@ class AnomalyDetector:
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
     print("\n" + "=" * 60)
-    print("C.I.R.A Anomaly Detection — Running all rules")
+    print("C.I.R.A Anomaly Detection - Running all rules")
     print("=" * 60)
 
     detector = AnomalyDetector()
@@ -568,7 +594,7 @@ if __name__ == '__main__':
     if summary['total_open'] > 0:
         print("\nOpen Alerts:")
         for alert in detector.get_alerts(status='open', limit=20):
-            print(f"  [{alert['severity'].upper():8s}] {alert['rule_id']} — {alert['rule_name']}")
+            print(f"  [{alert['severity'].upper():8s}] {alert['rule_id']} - {alert['rule_name']}")
             print(f"             Principal : {alert['principal']}")
             print(f"             Detected  : {alert['detected_at']}")
     print("=" * 60 + "\n")

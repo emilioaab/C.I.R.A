@@ -201,46 +201,63 @@ class LogConfig:
         return True
     
     # ========================================================================
-    # SEVERITY MAPPING - Event names → severity levels
+    # SEVERITY MAPPING - Event names to severity levels
     # ========================================================================
     
     @classmethod
     def get_severity_rules(cls) -> Dict[str, str]:
         """
-        Rules to infer severity from event names/types
-        Maps event patterns to severity levels
-        
-        Format: "event_pattern" → "severity"
+        Severity inference rules - pattern -> level.
+
+        Iterated in declaration order; first match wins. Patterns are
+        case-insensitive and matched anywhere in the action / error code,
+        so "AccessDenied" hits both error codes and the `AccessDenied`
+        eventName.
         """
         return {
             # CRITICAL
-            r'ConsoleLogin|RootConsoleLogin': 'critical',
-            r'UnauthorizedOperation|AccessDenied': 'critical',
-            r'DeleteTrail|StopLogging|DeleteDatabase': 'critical',
-            r'CreateAccessKey|AttachUserPolicy.*Admin': 'critical',
-            r'ModifyDBInstance.*PubliclyAccessible.*true': 'critical',
-            
+            # Audit-evasion / destruction of detective controls
+            r'StopLogging|DeleteTrail|UpdateTrail.*IsLogging.*false': 'critical',
+            r'DeleteFlowLogs|DeleteLogGroup|DeleteLogStream': 'critical',
+            r'DeleteDetector|UpdateDetector.*Enable.*false':         'critical',  # GuardDuty off
+            # Root usage - anything root-touched is critical
+            r'RootConsoleLogin':                                      'critical',
+            # Direct privilege escalation
+            r'AttachUserPolicy.*Admin|PutUserPolicy.*Admin':          'critical',
+            r'CreateAccessKey':                                       'critical',
+            # Data destruction / public exposure of data stores
+            r'DeleteDBInstance|DeleteDBCluster':                      'critical',
+            r'ModifyDBInstance.*PubliclyAccessible.*true':            'critical',
+            r'PutBucketPolicy.*Public|PutBucketAcl.*public-read':     'critical',
+            r'PutBucketPublicAccessBlock.*BlockPublicAcls.*false':    'critical',
+
             # HIGH
-            r'CreateUser|CreateRole|CreateSecurityGroup': 'high',
-            r'AttachUserPolicy|PutUserPolicy': 'high',
-            r'ModifySecurityGroupIngress.*0\.0\.0\.0/0': 'high',
-            r'CreateBucket|PutBucketPolicy': 'high',
-            r'ModifyDBInstance|DeleteDBInstance': 'high',
-            r'AssumeRole|GetSessionToken': 'high',
-            
+            # Repeat-auth failures and IAM expansion
+            r'ConsoleLogin':                                           'high',
+            r'UnauthorizedOperation|AccessDenied|AuthFailure':         'high',
+            r'CreateUser|CreateRole|CreateLoginProfile':               'high',
+            r'AttachUserPolicy|AttachRolePolicy|PutUserPolicy|PutRolePolicy': 'high',
+            r'AuthorizeSecurityGroupIngress.*0\.0\.0\.0/0':            'high',
+            r'AuthorizeSecurityGroupIngress|ModifySecurityGroupIngress': 'high',
+            r'CreateBucket|PutBucketPolicy|PutBucketAcl':              'high',
+            r'AssumeRole|GetSessionToken':                             'high',
+            r'RunInstances':                                           'high',
+            r'DisableKey|ScheduleKeyDeletion':                         'high',  # KMS
+
             # MEDIUM
-            r'ModifyUser|ModifyRole|UpdateAssumeRolePolicy': 'medium',
-            r'TagResource|UntagResource': 'medium',
-            r'GetObject|PutObject|DeleteObject': 'medium',
-            r'StartInstances|StopInstances|TerminateInstances': 'medium',
-            r'RebootDBInstance': 'medium',
-            r'CreateNetworkInterface': 'medium',
-            
-            # LOW
-            r'DescribeInstances|ListBuckets|ListUsers': 'low',
-            r'GetUser|GetRole': 'low',
-            r'ListSecurityGroups|DescribeSecurityGroups': 'low',
-            r'HeadObject|HeadBucket': 'low',
+            r'CreateSecurityGroup|RevokeSecurityGroupIngress':         'medium',
+            r'UpdateUser|UpdateRole|UpdateAssumeRolePolicy':           'medium',
+            r'ModifyDBInstance':                                       'medium',
+            r'StartInstances|StopInstances|TerminateInstances':        'medium',
+            r'RebootDBInstance|CreateDBSnapshot|RestoreDBInstance':    'medium',
+            r'CreateNetworkInterface|AttachNetworkInterface':          'medium',
+            r'GetObject|PutObject|DeleteObject|CopyObject':            'medium',
+            r'PutSecretValue|GetSecretValue':                          'medium',
+            r'TagResource|UntagResource':                              'medium',
+
+            # LOW (read-only inventory & describes)
+            r'^Describe|^List|^Get(User|Role|Group|Policy|Bucket(?!Acl))': 'low',
+            r'HeadObject|HeadBucket':                                   'low',
         }
     
     @classmethod
@@ -268,9 +285,7 @@ class LogConfig:
     @classmethod
     def get_service_mapping(cls) -> Dict[str, str]:
         """
-        Map event source to service name
-        
-        CloudTrail eventSource → normalized service
+        Map a CloudTrail eventSource to a normalized service name.
         """
         return {
             # Identity & Access
@@ -325,53 +340,78 @@ class LogConfig:
     @classmethod
     def get_action_mapping(cls) -> Dict[str, str]:
         """
-        Map CloudTrail eventName to normalized LogAction
+        Map CloudTrail eventName to normalized LogAction.
+
+        NOTE: each key appears exactly once. AttachUserPolicy/DetachUserPolicy
+        are kept under the *attach/detach* family - anomaly rules look at the
+        action *and* the principal/policy details, so an admin attach is still
+        caught by ANOM_004 via 'attach' + 'admin' substring matching.
         """
         return {
-            # Login/Auth
-            'ConsoleLogin': 'login',
-            'RootConsoleLogin': 'login',
-            'CreateLoginProfile': 'login',
-            'DeleteLoginProfile': 'logout',
-            'GetSessionToken': 'login',
-            'AssumeRole': 'login',
-            
+            # Login / Auth
+            'ConsoleLogin':         'login',
+            'RootConsoleLogin':     'login',
+            'CreateLoginProfile':   'login',
+            'DeleteLoginProfile':   'logout',
+            'GetSessionToken':      'login',
+            'AssumeRole':           'login',
+            'AssumeRoleWithSAML':   'login',
+            'AssumeRoleWithWebIdentity': 'login',
+
             # Failures
             'UnauthorizedOperation': 'access_denied',
-            'AccessDenied': 'access_denied',
-            'AuthFailure': 'auth_fail',
-            
+            'AccessDenied':          'access_denied',
+            'AuthFailure':           'auth_fail',
+
             # Create
-            'CreateUser': 'create',
-            'CreateRole': 'create',
-            'CreateInstance': 'create',
-            'CreateBucket': 'create',
-            'CreateSecurityGroup': 'create',
-            'CreateDatabase': 'create',
-            
+            'CreateUser':           'create',
+            'CreateRole':           'create',
+            'CreateInstance':       'create',
+            'RunInstances':         'create',
+            'CreateBucket':         'create',
+            'CreateSecurityGroup':  'create',
+            'CreateDatabase':       'create',
+            'CreateAccessKey':      'create',
+            'CreateKey':            'create',
+
             # Delete
-            'DeleteUser': 'delete',
-            'DeleteRole': 'delete',
-            'TerminateInstances': 'delete',
-            'DeleteBucket': 'delete',
-            'DeleteSecurityGroup': 'delete',
-            'DeleteDatabase': 'delete',
-            
+            'DeleteUser':           'delete',
+            'DeleteRole':           'delete',
+            'TerminateInstances':   'delete',
+            'DeleteBucket':         'delete',
+            'DeleteSecurityGroup':  'delete',
+            'DeleteDatabase':       'delete',
+            'DeleteAccessKey':      'delete',
+            'DeleteTrail':          'delete',
+
             # Modify
-            'UpdateUser': 'modify',
-            'UpdateRole': 'modify',
+            'UpdateUser':           'modify',
+            'UpdateRole':           'modify',
             'ModifySecurityGroupIngress': 'sg_modify',
-            'ModifySecurityGroupEgress': 'sg_modify',
-            'ModifyDBInstance': 'modify',
-            'PutBucketPolicy': 'policy_change',
-            'AttachUserPolicy': 'policy_change',
-            'DetachUserPolicy': 'policy_change',
-            
-            # Attach/Detach
-            'AttachUserPolicy': 'attach',
-            'AttachRolePolicy': 'attach',
-            'DetachUserPolicy': 'detach',
-            'DetachRolePolicy': 'detach',
+            'ModifySecurityGroupEgress':  'sg_modify',
+            'AuthorizeSecurityGroupIngress': 'sg_modify',
+            'AuthorizeSecurityGroupEgress':  'sg_modify',
+            'RevokeSecurityGroupIngress':    'sg_modify',
+            'RevokeSecurityGroupEgress':     'sg_modify',
+            'ModifyDBInstance':     'modify',
+            'PutBucketPolicy':      'policy_change',
+            'PutBucketAcl':         'policy_change',
+            'PutBucketPublicAccessBlock': 'policy_change',
+            'StopLogging':          'modify',
+
+            # Attach / Detach (single mapping per key - no duplicates)
+            'AttachUserPolicy':     'attach',
+            'AttachRolePolicy':     'attach',
+            'AttachGroupPolicy':    'attach',
+            'PutUserPolicy':        'attach',
+            'PutRolePolicy':        'attach',
+            'DetachUserPolicy':     'detach',
+            'DetachRolePolicy':     'detach',
+            'DetachGroupPolicy':    'detach',
+
+            # S3 data access - left unmapped (falls through to 'other').
+            # Anomaly rules count call volume per principal regardless of
+            # action, so a specific S3-read mapping isn't required here.
         }
     
     @classmethod

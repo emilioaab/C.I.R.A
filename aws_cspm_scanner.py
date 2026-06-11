@@ -7,7 +7,10 @@ Main scanner orchestrator - reads from AWS, saves to DB and JSON
 import os
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
+_IL = ZoneInfo('Asia/Jerusalem')
+def _now_il(): return datetime.now(_IL)
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -45,7 +48,7 @@ def save_to_db(session, assessment_id: str, environment: str, region: str, repor
         environment=environment,
         account_id=os.getenv('AWS_ACCOUNT_ID', 'unknown'),
         region=region,
-        timestamp=datetime.utcnow(),
+        timestamp=_now_il(),
         total_checks=summary.get('total_checks', 0),
         passed=summary.get('passed', 0),
         failed=summary.get('failed', 0),
@@ -65,9 +68,9 @@ def save_to_db(session, assessment_id: str, environment: str, region: str, repor
             try:
                 ts = datetime.fromisoformat(ts.replace('Z', '+00:00')).replace(tzinfo=None)
             except Exception:
-                ts = datetime.utcnow()
+                ts = _now_il()
         else:
-            ts = datetime.utcnow()
+            ts = _now_il()
 
         session.add(Finding(
             id=str(uuid.uuid4()),
@@ -109,7 +112,7 @@ def save_to_db(session, assessment_id: str, environment: str, region: str, repor
                 session.add(Resource(
                     id=str(uuid.uuid4()),
                     resource_id=rid,
-                    resource_type=resource_type.rstrip('s'),  # ec2_instances → ec2_instance
+                    resource_type=resource_type.rstrip('s'),  # ec2_instances -> ec2_instance
                     account=os.getenv('AWS_ACCOUNT_ID', 'unknown'),
                     region=region,
                     name=rid,
@@ -215,7 +218,7 @@ class AWSCSPMScanner:
         print(f"Critical: {len(critical)}  High: {len(high)}  Medium: {len(medium)}  Low: {len(low)}\n")
 
         report = {
-            'timestamp': datetime.now(timezone.utc).isoformat(),
+            'timestamp': _now_il().isoformat(),
             'environment': environment,
             'region': self.region,
             'summary': {
@@ -252,7 +255,9 @@ class AWSCSPMScanner:
         }
 
         # Save JSON (backup)
-        filename = f"cira_assessment_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        import os as _os
+        _os.makedirs('assessments', exist_ok=True)
+        filename = f"assessments/cira_assessment_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         with open(filename, 'w') as fh:
             json.dump(report, fh, indent=2, default=str)
         print(f"JSON saved: {filename}")

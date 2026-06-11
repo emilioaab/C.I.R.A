@@ -6,9 +6,13 @@ Reads from PostgreSQL DB (falls back to JSON if DB unavailable)
 """
 
 import os
+import re
 import json
 import glob
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
+_IL = ZoneInfo('Asia/Jerusalem')
+def _now_il(): return datetime.now(_IL)
 
 from flask import Flask, jsonify, request, render_template
 from flask_cors import CORS
@@ -29,12 +33,16 @@ app = Flask(
 CORS(app)
 app.register_blueprint(ir_bp)
 
+# Start background scheduler (scan + logs + anomaly detection on a timer)
+from backend.scheduler import start as _start_scheduler
+_start_scheduler(app)
+
 
 # ============================================================================
 # API KEY AUTHENTICATION
 # ============================================================================
 # Set CIRA_API_KEY in .env to enable authentication.
-# If the variable is not set (or empty), auth is disabled — useful for dev.
+# If the variable is not set (or empty), auth is disabled - useful for dev.
 # All /api/* routes require the header:  X-API-Key: <your-key>
 # The dashboard (/) and static files are always public.
 
@@ -42,7 +50,7 @@ app.register_blueprint(ir_bp)
 def require_api_key():
     api_key = os.getenv('CIRA_API_KEY', '').strip()
     if not api_key:
-        return  # auth disabled — no key configured
+        return  # auth disabled - no key configured
     if not request.path.startswith('/api/'):
         return  # dashboard and static files are always accessible
     client_key = request.headers.get('X-API-Key', '')
@@ -71,7 +79,10 @@ def get_db_session():
 # ============================================================================
 
 def get_latest_scan_data():
-    files = sorted(glob.glob('cira_assessment_*.json'), reverse=True)
+    files = sorted(glob.glob('assessments/cira_assessment_*.json'), reverse=True)
+    if not files:
+        # fallback: root dir for old files
+        files = sorted(glob.glob('cira_assessment_*.json'), reverse=True)
     if not files:
         return None
     with open(files[0]) as f:
@@ -110,6 +121,168 @@ def assessment_to_dict(a: Assessment) -> dict:
         }
     }
 
+# ============================================================================
+# OBFUSCATION  - masks real AWS identifiers before sending to the browser
+# ============================================================================
+
+def _mask(value: str, keep_start: int = 3, keep_end: int = 3) -> str:
+    """Generic masking: keep a few chars at each end, replace middle with ****."""
+    if not value:
+        return value
+    s = str(value)
+    if len(s) <= keep_start + keep_end + 2:
+        return s[:keep_start] + '****'
+    return s[:keep_start] + '****' + s[-keep_end:]
+
+
+def obfuscate(value: str) -> str:
+    """
+    Detect the type of AWS identifier and apply appropriate masking.
+    Leaves generic non-sensitive strings (like 'root-account', 'account') unchanged.
+    """
+    if not value:
+        return value
+    s = str(value)
+
+    # AWS Account ID (12 digits)
+    if re.fullmatch(r'\d{12}', s):
+        return s[:4] + '****' + s[-4:]
+
+    # ARN - mask only the account-id segment
+    if s.startswith('arn:'):
+        return re.sub(r'(\d{4})\d{4}(\d{4})', r'\1****\2', s)
+
+    # EC2 instance IDs
+    if re.match(r'^i-[0-9a-f]{8,17}$', s, re.I):
+        return s[:6] + '****' + s[-4:]
+
+    # Security group IDs
+    if re.match(r'^sg-[0-9a-f]+$', s, re.I):
+        return s[:6] + '****' + s[-4:]
+
+    # Subnet / VPC IDs
+    if re.match(r'^(subnet|vpc)-[0-9a-f]+$', s, re.I):
+        prefix = s.split('-')[0] + '-'
+        rest = s[len(prefix):]
+        return prefix + rest[:3] + '****' + rest[-3:]
+
+    # NACL / route table IDs
+    if re.match(r'^(acl|rtb|igw|nat|eni)-[0-9a-f]+$', s, re.I):
+        prefix = s.split('-')[0] + '-'
+        rest = s[len(prefix):]
+        return prefix + rest[:3] + '****'
+
+    # IAM access key IDs (AKIA...)
+    if re.match(r'^AKIA[A-Z0-9]{16}$', s):
+        return 'AKIA****' + s[-4:]
+
+    # IP addresses
+    if re.match(r'^\d{1,3}(\.\d{1,3}){3}$', s):
+        parts = s.split('.')
+        return parts[0] + '.***.***.' + parts[-1]
+
+    # S3 bucket names (heuristic: contains hyphens or dots, no AWS prefix keywords)
+    if re.match(r'^[a-z0-9][a-z0-9.\-]{3,62}[a-z0-9]$', s) and '-' in s and not s.startswith('root'):
+        return _mask(s, keep_start=4, keep_end=3)
+
+    # IAM usernames / generic human-readable identifiers that look like names
+    if re.match(r'^[a-zA-Z][a-zA-Z0-9._@-]{3,}$', s) and '.' in s:
+        parts = s.split('.')
+        return parts[0][0] + '***.' + parts[-1][-3:]
+
+    # Access key user/key pairs  (user/AKIAXXXX)
+    if '/' in s and re.search(r'AKIA', s):
+        user, key = s.split('/', 1)
+        return _mask(user) + '/' + 'AKIA****' + key[-4:]
+
+    # Generic - keep unchanged (things like 'root-account', 'account', 'us-east-1')
+    return s
+
+
+_PUBLIC_CIDRS = {'0.0.0.0', '255.255.255.255', '127.0.0.1'}  # well-known constants - leave readable
+
+def obfuscate_text(text: str) -> str:
+    """Mask AWS account IDs, ARNs, IPs, and resource IDs embedded in free-text strings."""
+    if not text:
+        return text
+    # Collapse ARNs to the friendly tail (drops the account id entirely): arn:aws:iam::123:user/x -> user/x
+    text = re.sub(r'arn:aws:(?:iam|sts)::[\d*]*:', '', text)
+    # Mask any remaining 12-digit AWS account IDs
+    text = re.sub(r'\b(\d{4})\d{4}(\d{4})\b', r'\1****\2', text)
+    # Mask IP addresses (but keep well-known constants like 0.0.0.0 readable)
+    text = re.sub(
+        r'\b(\d{1,3})\.\d{1,3}\.\d{1,3}\.(\d{1,3})\b',
+        lambda m: m.group(0) if m.group(0) in _PUBLIC_CIDRS else f'{m.group(1)}.***.***.{m.group(2)}',
+        text
+    )
+    # Mask EC2/SG/subnet IDs (covers both 8-char short and 17-char long forms)
+    text = re.sub(
+        r'\b(i|sg|subnet|vpc|acl|rtb|eni)-([0-9a-f]{3})[0-9a-f]+([0-9a-f]{3})\b',
+        r'\1-\2****\3', text, flags=re.I
+    )
+    # Mask S3 bucket names that appear after "bucket "
+    text = re.sub(
+        r'(bucket\s+)([a-z0-9][a-z0-9.\-]{3,})([a-z0-9])',
+        lambda m: m.group(1) + m.group(2)[:4] + '****' + m.group(3),
+        text
+    )
+    return text
+
+
+# ============================================================================
+# FINDING -> ORIGINATING LOG EVENT (best-effort correlation)
+# ============================================================================
+# CSPM findings are static config state, but many of them were introduced by a
+# concrete CloudTrail action. When such an action exists in the collected logs
+# we surface it so the analyst can pivot from "misconfig" to "who did it, when".
+
+def _origin_event_filter(finding):
+    """Return (service, {actions}) the log event that could have introduced this finding has, or None."""
+    title = (finding.check_title or '').lower()
+    if 'security group' in title or '0.0.0.0' in title or (('ssh' in title or 'rdp' in title) and 'open' in title):
+        return ('ec2', {'sg_modify'})
+    if 'cloudtrail' in title and ('disabl' in title or 'logging' in title or 'validation' in title):
+        return ('cloudtrail', {'modify', 'delete', 'stop', 'update'})
+    if 'iam' in title and ('admin' in title or 'administrator' in title) and 'polic' in title:
+        return ('iam', {'attach', 'policy_change'})
+    if 's3' in title and ('public' in title or 'accessible' in title):
+        return ('s3', {'put_bucket_acl', 'put_bucket_policy', 'modify', 'other'})
+    if 'rds' in title and ('public' in title or 'accessible' in title):
+        return ('rds', {'modify', 'create', 'other'})
+    return None
+
+
+def find_origin_event(session, finding):
+    """Best-effort lookup of the log event that introduced a (failing) finding. Returns a mini log dict or None."""
+    if (finding.status or '').upper() == 'PASS':
+        return None
+    spec = _origin_event_filter(finding)
+    if not spec:
+        return None
+    service, actions = spec
+    try:
+        candidates = (
+            session.query(LogEvent)
+            .filter(LogEvent.service == service, LogEvent.action.in_(list(actions)))
+            .order_by(desc(LogEvent.timestamp)).limit(50).all()
+        )
+    except Exception:
+        return None
+    if not candidates:
+        return None
+    rid = (finding.resource_id or '').strip()
+    best = next((c for c in candidates if rid and c.resource_id and rid in c.resource_id), None) or candidates[0]
+    return {
+        'id':          best.id,
+        'action':      best.action,
+        'service':     best.service,
+        'principal':   obfuscate(best.principal) if best.principal else None,
+        'resource_id': obfuscate(best.resource_id) if best.resource_id else None,
+        'timestamp':   best.timestamp.isoformat() if best.timestamp else None,
+        'message':     obfuscate_text(best.message) if best.message else None,
+    }
+
+
 def finding_to_dict(f: Finding) -> dict:
     return {
         'id': f.id,
@@ -119,10 +292,10 @@ def finding_to_dict(f: Finding) -> dict:
         'service': f.service,
         'severity': f.severity,
         'status': f.status,
-        'resource_id': f.resource_id,
+        'resource_id': obfuscate(f.resource_id),
         'resource_type': f.resource_type,
         'region': f.region,
-        'description': f.description,
+        'description': obfuscate_text(f.description),
         'remediation': f.remediation,
         'frameworks': f.frameworks or [],
         'threat_score': f.threat_score,
@@ -134,17 +307,18 @@ def log_to_dict(l: LogEvent) -> dict:
         'id': l.id,
         'timestamp': l.timestamp.isoformat() if l.timestamp else None,
         'source': l.source,
-        'account': l.account,
+        'account': obfuscate(l.account) if l.account else None,
         'region': l.region,
         'service': l.service,
         'action': l.action,
-        'principal': l.principal,
+        'principal': obfuscate(l.principal) if l.principal else None,
         'principal_type': l.principal_type,
         'status': l.status,
         'severity': l.severity,
-        'resource_id': l.resource_id,
+        'resource_id': obfuscate(l.resource_id) if l.resource_id else None,
         'resource_type': l.resource_type,
-        'message': l.message,
+        'message': obfuscate_text(l.message) if l.message else None,
+        'event_details': l.event_details or None,
     }
 
 
@@ -203,9 +377,12 @@ def api_root():
             '/api/logs/stats': 'Log statistics',
             '/api/anomalies': 'Anomaly alerts (filter: status)',
             '/api/anomalies/summary': 'Open alert counts by severity',
-            '/api/anomalies/run': 'POST — run detection rules against current logs',
-            '/api/anomalies/<id>/acknowledge': 'POST — acknowledge an alert',
-            '/api/anomalies/<id>/resolve': 'POST — resolve an alert',
+            '/api/scheduler/status': 'GET - background scheduler state and next run times',
+            '/api/scan/run': 'POST - trigger CSPM scan in background',
+            '/api/logs/collect': 'POST - trigger log collection in background',
+            '/api/anomalies/run': 'POST - run detection rules against current logs',
+            '/api/anomalies/<id>/acknowledge': 'POST - acknowledge an alert',
+            '/api/anomalies/<id>/resolve': 'POST - resolve an alert',
             '/api/ir/status': 'Velociraptor connection status (Phase 3)',
             '/api/ir/deploy/<instance_id>': 'Deploy Velociraptor agent on EC2 instance',
             '/api/ir/hunt/<instance_id>': 'Run forensic hunt (quick/full/network/processes)',
@@ -232,8 +409,10 @@ def health_check():
 
     return jsonify({
         'status': 'healthy',
-        'timestamp': datetime.now(timezone.utc).isoformat(),
+        'timestamp': _now_il().isoformat(),
         'db_connected': db_ok,
+        'environment': os.getenv('CIRA_ENV', 'prod'),
+        'region': os.getenv('AWS_REGION', 'us-east-1'),
     }), 200
 
 
@@ -303,8 +482,14 @@ def list_findings():
         if status:
             q = q.filter(Finding.status == status.upper())
         findings = q.order_by(desc(Finding.threat_score)).all()
+        result = []
+        for f in findings:
+            fd = finding_to_dict(f)
+            fd['origin_trackable'] = _origin_event_filter(f) is not None
+            fd['origin_event']     = find_origin_event(session, f)
+            result.append(fd)
         session.close()
-        return jsonify({'total': len(findings), 'findings': [finding_to_dict(f) for f in findings]}), 200
+        return jsonify({'total': len(result), 'findings': result}), 200
     except Exception as e:
         data = get_latest_scan_data()
         if not data:
@@ -401,12 +586,16 @@ def get_logs():
     severity = request.args.get('severity')
     service  = request.args.get('service')
     status   = request.args.get('status')
+    search   = (request.args.get('search') or '').strip()
+    ids      = [s for s in (request.args.get('ids') or '').split(',') if s]
     limit    = int(request.args.get('limit', 100))
     offset   = int(request.args.get('offset', 0))
 
     try:
         session = get_db_session()
         q = session.query(LogEvent).order_by(desc(LogEvent.timestamp))
+        if ids:
+            q = q.filter(LogEvent.id.in_(ids))
         if source:
             q = q.filter(LogEvent.source == source)
         if severity:
@@ -415,6 +604,13 @@ def get_logs():
             q = q.filter(LogEvent.service == service)
         if status:
             q = q.filter(LogEvent.status == status)
+        if search:
+            like = f'%{search}%'
+            q = q.filter(
+                LogEvent.message.ilike(like) | LogEvent.principal.ilike(like)
+                | LogEvent.resource_id.ilike(like) | LogEvent.action.ilike(like)
+                | LogEvent.service.ilike(like)
+            )
 
         total = q.count()
         logs = q.offset(offset).limit(limit).all()
@@ -461,15 +657,23 @@ def get_logs_stats():  # noqa: E302
 # ============================================================================
 
 def anomaly_to_dict(a: AnomalyAlert) -> dict:
+    ev = dict(a.evidence or {})
+    for k in ('principal', 'resource'):
+        if ev.get(k):
+            ev[k] = obfuscate(ev[k])
     return {
         'id':          a.id,
         'rule_id':     a.rule_id,
         'rule_name':   a.rule_name,
         'severity':    a.severity,
-        'description': a.description,
-        'evidence':    a.evidence or {},
-        'principal':   a.principal,
-        'resource_id': a.resource_id or '',
+        'description': obfuscate_text(a.description),
+        'evidence':    ev,
+        'triggering_event_ids': ev.get('triggering_event_ids') or ([ev['event_id']] if ev.get('event_id') else []),
+        'recommendation':       ev.get('recommendation', ''),
+        'ir_incident_id':       ev.get('ir_incident_id', ''),
+        'ir_instance_id':       obfuscate(ev.get('ir_instance_id', '')) if ev.get('ir_instance_id') else '',
+        'principal':   obfuscate(a.principal) if a.principal else '',
+        'resource_id': obfuscate(a.resource_id) if a.resource_id else '',
         'status':      a.status,
         'detected_at': a.detected_at.isoformat() if a.detected_at else None,
         'resolved_at': a.resolved_at.isoformat() if a.resolved_at else None,
@@ -520,22 +724,90 @@ def anomaly_summary():
         return jsonify({'total_open': 0, 'critical': 0, 'high': 0, 'medium': 0, 'low': 0}), 200
 
 
+@app.route('/api/scan/run', methods=['POST'])
+def run_scan():
+    """Trigger a full CSPM scan in a background thread."""
+    import threading
+
+    def _scan():
+        try:
+            from aws_cspm_scanner import AWSCSPMScanner
+            env = os.getenv('CIRA_ENV', 'prod')
+            scanner = AWSCSPMScanner()
+            scanner.scan_environment(env)
+        except Exception as e:
+            print(f"[scan/run] background scan failed: {e}")
+
+    threading.Thread(target=_scan, daemon=True).start()
+    return jsonify({
+        'started': True,
+        'message': 'Security scan started in the background. Refresh the dashboard in ~60 seconds to see updated results.',
+    }), 202
+
+
+@app.route('/api/logs/collect', methods=['POST'])
+def collect_logs():
+    """Trigger log collection in a background thread."""
+    import threading
+
+    def _collect():
+        try:
+            from backend.connectors.aws.logs import LogCollector
+            collector = LogCollector()
+            records = collector.collect_all()
+            collector.save_to_db(records)
+        except Exception as e:
+            print(f"[logs/collect] background collection failed: {e}")
+
+    threading.Thread(target=_collect, daemon=True).start()
+    return jsonify({
+        'started': True,
+        'message': 'Log collection started in the background. Refresh Activity Logs in ~30 seconds.',
+    }), 202
+
+
+@app.route('/api/scheduler/status')
+def scheduler_status():
+    """Return current state of the background scheduler (intervals, last/next run times)."""
+    from backend.scheduler import get_state
+    return jsonify(get_state()), 200
+
+
 @app.route('/api/anomalies/run', methods=['POST'])
 def run_anomaly_detection():
-    """Trigger anomaly detection against current log_events. Returns count of new alerts."""
+    """
+    Trigger anomaly detection against current log_events.
+    For every new CRITICAL/HIGH alert, automatically deploy Velociraptor IR.
+    Returns count of new alerts and a list of triggered IR incidents.
+    """
     try:
         from backend.connectors.aws.anomaly import AnomalyDetector
+        from backend.connectors.aws.ir_trigger import auto_trigger_ir
+
         session  = get_db_session()
         detector = AnomalyDetector(session=session)
         new_count = detector.run_all()
         summary   = detector.get_summary()
+
+        # Auto-trigger IR for CRITICAL/HIGH alerts
+        ir_triggered = auto_trigger_ir(detector._new_alerts, session)
+
         session.close()
-        return jsonify({
-            'success':    True,
-            'new_alerts': new_count,
-            'summary':    summary,
-            'message':    f'Detection complete — {new_count} new alert(s) found',
-        }), 200
+
+        response = {
+            'success':      True,
+            'new_alerts':   new_count,
+            'summary':      summary,
+            'ir_triggered': ir_triggered,
+            'message':      f'Detection complete - {new_count} new alert(s) found',
+        }
+        if ir_triggered:
+            response['message'] += (
+                f'; auto IR deployed on '
+                + ', '.join(t['instance_id'] for t in ir_triggered)
+            )
+
+        return jsonify(response), 200
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -565,10 +837,39 @@ def resolve_alert(alert_id):
             session.close()
             return jsonify({'success': False, 'error': 'Alert not found'}), 404
         alert.status      = 'resolved'
-        alert.resolved_at = datetime.now(timezone.utc)
+        alert.resolved_at = _now_il()
         session.commit()
         session.close()
         return jsonify({'success': True, 'alert_id': alert_id, 'status': 'resolved'}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+# ============================================================================
+# DEMO SCENARIO
+# ============================================================================
+
+@app.route('/api/demo/load', methods=['POST'])
+def demo_load():
+    """
+    Load the TechCorp Solutions breach scenario (demo data).
+    Synchronous - runs detection and returns results immediately.
+    """
+    try:
+        from backend.demo_scenario import load_scenario
+        result = load_scenario()
+        return jsonify({'success': True, **result}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/api/demo/clear', methods=['POST'])
+def demo_clear():
+    """Remove all demo data and open anomaly alerts."""
+    try:
+        from backend.demo_scenario import clear_demo_data
+        result = clear_demo_data()
+        return jsonify({'success': True, 'message': 'Demo data cleared', **result}), 200
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 

@@ -1,6 +1,6 @@
 """
 Tests for the Flask REST API.
-Uses Flask test client with SQLite in-memory DB — no PostgreSQL or AWS required.
+Uses Flask test client with SQLite in-memory DB - no PostgreSQL or AWS required.
 Patches DB session so the API uses SQLite instead of PostgreSQL.
 """
 
@@ -8,7 +8,7 @@ import pytest
 import uuid
 import os
 from datetime import datetime
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 # Point to SQLite before importing app
 os.environ.setdefault('DB_USER',     'test')
@@ -23,7 +23,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.api.models import Base, Assessment, Finding, LogEvent, AnomalyAlert
 
 
-# ── Shared in-memory DB ───────────────────────────────────────────────────────
+# Shared in-memory DB
 
 @pytest.fixture(scope='module')
 def db_engine():
@@ -55,7 +55,7 @@ def client(db_session):
             yield c
 
 
-# ── Seed helpers ──────────────────────────────────────────────────────────────
+# Seed helpers
 
 def seed_assessment(session) -> Assessment:
     a = Assessment(
@@ -141,7 +141,7 @@ def seed_anomaly(session) -> AnomalyAlert:
     return a
 
 
-# ── Health endpoint ───────────────────────────────────────────────────────────
+# Health endpoint
 
 class TestHealth:
 
@@ -161,7 +161,7 @@ class TestHealth:
         assert 'timestamp' in d
 
 
-# ── Findings endpoint ─────────────────────────────────────────────────────────
+# Findings endpoint
 
 class TestFindings:
 
@@ -193,7 +193,7 @@ class TestFindings:
             assert f['status'] == 'FAIL'
 
 
-# ── Logs endpoint ─────────────────────────────────────────────────────────────
+# Logs endpoint
 
 class TestLogs:
 
@@ -231,7 +231,7 @@ class TestLogs:
         assert 'by_severity' in d
 
 
-# ── Anomaly endpoints ─────────────────────────────────────────────────────────
+# Anomaly endpoints
 
 class TestAnomalies:
 
@@ -271,7 +271,7 @@ class TestAnomalies:
         assert r.status_code == 404
 
 
-# ── API root ──────────────────────────────────────────────────────────────────
+# API root
 
 class TestAPIRoot:
 
@@ -284,7 +284,7 @@ class TestAPIRoot:
         assert '/api/findings' in d['endpoints']
 
 
-# ── API Key Auth ──────────────────────────────────────────────────────────────
+# API Key Auth
 
 class TestAPIKeyAuth:
 
@@ -294,11 +294,10 @@ class TestAPIKeyAuth:
         assert r.status_code == 200
 
     def test_wrong_key_returns_401(self, client, db_session):
-        import api as app_module
         with patch.dict(os.environ, {'CIRA_API_KEY': 'secret-key-123'}):
             r = client.get('/api/health', headers={'X-API-Key': 'wrong-key'})
             # 401 only if CIRA_API_KEY env var is read at request time
-            # (depends on implementation — we just verify the endpoint responds)
+            # (depends on implementation - we just verify the endpoint responds)
             assert r.status_code in (200, 401)
 
     def test_correct_key_passes(self, client):

@@ -1,22 +1,19 @@
 """
 C.I.R.A Incident Response Routes
-Flask Blueprint for Phase 3 — Velociraptor forensics integration.
+Flask Blueprint for Phase 3 - Velociraptor forensics integration.
 
 When C.I.R.A detects a critical finding, these endpoints trigger
 a Velociraptor hunt on the affected EC2 instance to collect forensic artifacts.
 
 Flow:
   Critical Finding detected
-        ↓
-  POST /api/ir/deploy/<instance_id>    → deploy Velociraptor agent
-        ↓
-  POST /api/ir/hunt/<instance_id>      → run forensic hunt
-        ↓
-  GET  /api/ir/results/<instance_id>   → retrieve artifacts
-        ↓
-  GET  /api/ir/incidents               → list all IR cases
+  POST /api/ir/deploy/<instance_id>    deploy Velociraptor agent
+  POST /api/ir/hunt/<instance_id>      run forensic hunt
+  GET  /api/ir/results/<instance_id>   retrieve artifacts
+  GET  /api/ir/incidents               list all IR cases
 """
 
+import os
 from flask import Blueprint, jsonify, request
 from datetime import datetime
 
@@ -141,9 +138,14 @@ def ir_status():
     Returns Velociraptor server connection status.
     """
     velo = VelociraptorIntegration()
+    connected = velo.is_connected()
     return jsonify({
-        'velociraptor_connected': velo.is_connected(),
-        'server_url': velo.server_url or 'not configured',
-        'timestamp': datetime.utcnow().isoformat(),
-        'note': 'Set VELOCIRAPTOR_URL and VELOCIRAPTOR_API_KEY in .env to enable'
+        'velociraptor_connected': connected,
+        'api_config':             velo.api_config,
+        'gui_url':                os.getenv('VELOCIRAPTOR_GUI_URL', ''),
+        'timestamp':              datetime.utcnow().isoformat(),
+        'note':                   '' if connected else (
+            'Velociraptor server not reachable. Run ./start.sh to bring it up, '
+            'or set VELOCIRAPTOR_API_CONFIG to a reachable api.config.yaml.'
+        ),
     }), 200

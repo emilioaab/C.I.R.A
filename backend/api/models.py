@@ -1,8 +1,12 @@
 from sqlalchemy import Column, String, Integer, Float, DateTime, JSON, Text, Index
 from sqlalchemy.ext.declarative import declarative_base
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 Base = declarative_base()
+
+_IL = ZoneInfo('Asia/Jerusalem')
+def _now_il(): return datetime.now(_IL)
 
 
 class Assessment(Base):
@@ -12,7 +16,7 @@ class Assessment(Base):
     environment = Column(String)           # prod / test
     account_id = Column(String)
     region = Column(String)
-    timestamp = Column(DateTime, default=datetime.utcnow)
+    timestamp = Column(DateTime, default=_now_il)
     total_checks = Column(Integer, default=0)
     passed = Column(Integer, default=0)
     failed = Column(Integer, default=0)
@@ -40,7 +44,7 @@ class Finding(Base):
     remediation = Column(Text)
     frameworks = Column(JSON)             # ["CIS", "GDPR", ...]
     threat_score = Column(Integer, default=0)
-    timestamp = Column(DateTime, default=datetime.utcnow)
+    timestamp = Column(DateTime, default=_now_il)
 
 
 class Resource(Base):
@@ -54,7 +58,7 @@ class Resource(Base):
     name = Column(String)
     state = Column(String)
     resource_metadata = Column(JSON)
-    discovered_at = Column(DateTime, default=datetime.utcnow)
+    discovered_at = Column(DateTime, default=_now_il)
 
 
 class LogEvent(Base):
@@ -75,7 +79,7 @@ class LogEvent(Base):
     resource_type = Column(String)
     message = Column(Text)
     event_details = Column(JSON)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_now_il)
 
 
 class ComplianceStatus(Base):
@@ -88,7 +92,7 @@ class ComplianceStatus(Base):
     passed = Column(Integer, default=0)
     failed = Column(Integer, default=0)
     compliance_percentage = Column(Float, default=0.0)
-    timestamp = Column(DateTime, default=datetime.utcnow)
+    timestamp = Column(DateTime, default=_now_il)
 
 
 class IRIncident(Base):
@@ -103,8 +107,8 @@ class IRIncident(Base):
     hunt_type = Column(String, default='quick')
     artifacts = Column(JSON)
     notes = Column(Text, default='')
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_now_il)
+    updated_at = Column(DateTime, default=_now_il)
 
 
 class AnomalyAlert(Base):
@@ -120,7 +124,7 @@ class AnomalyAlert(Base):
     principal = Column(String)
     resource_id = Column(String, default='')
     status = Column(String, default='open')        # open, acknowledged, resolved
-    detected_at = Column(DateTime, default=datetime.utcnow)
+    detected_at = Column(DateTime, default=_now_il)
     resolved_at = Column(DateTime, nullable=True)
 
     __table_args__ = (
