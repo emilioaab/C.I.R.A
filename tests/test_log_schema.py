@@ -3,7 +3,6 @@ Tests for log normalization schema (LogRecord, enums, LogBatch).
 No AWS credentials or DB required.
 """
 
-import pytest
 from datetime import datetime
 from backend.connectors.aws.log_schema import (
     LogRecord, LogBatch, LogSource, LogAction, LogStatus, LogSeverity,
@@ -11,7 +10,7 @@ from backend.connectors.aws.log_schema import (
 )
 
 
-# ── Fixtures ──────────────────────────────────────────────────────────────────
+# Fixtures
 
 def make_record(**kwargs):
     defaults = dict(
@@ -33,7 +32,7 @@ def make_record(**kwargs):
     return LogRecord(**defaults)
 
 
-# ── LogRecord creation ─────────────────────────────────────────────────────────
+# LogRecord creation
 
 class TestLogRecord:
 
@@ -84,7 +83,7 @@ class TestLogRecord:
         assert rec.raw == raw
 
 
-# ── Enum values ────────────────────────────────────────────────────────────────
+# Enum values
 
 class TestEnums:
 
@@ -115,7 +114,7 @@ class TestEnums:
         assert LogSeverity.CRITICAL == 'critical'
 
 
-# ── LogBatch ───────────────────────────────────────────────────────────────────
+# LogBatch
 
 class TestLogBatch:
 
@@ -138,7 +137,7 @@ class TestLogBatch:
         assert batch.to_dict()['records'] == []
 
 
-# ── Factory function ───────────────────────────────────────────────────────────
+# Factory function
 
 class TestCreateLogRecord:
 

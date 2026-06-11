@@ -1,7 +1,7 @@
 """
 C.I.R.A Database Initializer
 Creates all tables based on current models.
-Safe to re-run — uses create_all (does not drop existing tables).
+Safe to re-run - uses create_all (does not drop existing tables).
 Use --reset flag to drop and recreate all tables (DELETES ALL DATA).
 """
 
@@ -33,7 +33,7 @@ reset_mode = '--reset' in sys.argv
 print("\n" + "=" * 70)
 print("C.I.R.A Database Initializer")
 if reset_mode:
-    print("MODE: RESET — all existing data will be deleted!")
+    print("MODE: RESET - all existing data will be deleted!")
 print("=" * 70)
 
 try:

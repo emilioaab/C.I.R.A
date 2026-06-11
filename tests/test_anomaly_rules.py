@@ -1,6 +1,6 @@
 """
 Tests for the Anomaly Detection Engine.
-Uses an in-memory SQLite DB — no PostgreSQL or AWS credentials required.
+Uses an in-memory SQLite DB - no PostgreSQL or AWS credentials required.
 """
 
 import pytest
@@ -13,7 +13,7 @@ from backend.api.models import Base, LogEvent, AnomalyAlert
 from backend.connectors.aws.anomaly import AnomalyDetector
 
 
-# ── DB Setup ──────────────────────────────────────────────────────────────────
+# DB Setup
 
 @pytest.fixture
 def session():
@@ -31,7 +31,7 @@ def detector(session):
     return AnomalyDetector(session=session)
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+# Helpers
 
 def add_log(session, **kwargs):
     defaults = dict(
@@ -58,7 +58,7 @@ def add_log(session, **kwargs):
     return log
 
 
-# ── ANOM_001: Root account activity ───────────────────────────────────────────
+# ANOM_001: Root account activity
 
 class TestRootUsage:
 
@@ -80,12 +80,12 @@ class TestRootUsage:
         add_log(session, principal='root-user')
         detector._rule_root_usage()
         session.commit()
-        # Run again — should not create a second alert
+        # Run again - should not create a second alert
         count = detector._rule_root_usage()
         assert count == 0
 
 
-# ── ANOM_002: Brute force login ────────────────────────────────────────────────
+# ANOM_002: Brute force login
 
 class TestFailedLogins:
 
@@ -119,7 +119,7 @@ class TestFailedLogins:
         assert count == 0
 
 
-# ── ANOM_003: CloudTrail disabled ─────────────────────────────────────────────
+# ANOM_003: CloudTrail disabled
 
 class TestCloudTrailDisabled:
 
@@ -146,7 +146,7 @@ class TestCloudTrailDisabled:
         assert count == 0
 
 
-# ── ANOM_004: Admin IAM policy attached ───────────────────────────────────────
+# ANOM_004: Admin IAM policy attached
 
 class TestAdminPolicyAttach:
 
@@ -172,7 +172,7 @@ class TestAdminPolicyAttach:
         assert count == 0
 
 
-# ── ANOM_005: Access denied spike ─────────────────────────────────────────────
+# ANOM_005: Access denied spike
 
 class TestAccessDeniedSpike:
 
@@ -191,7 +191,7 @@ class TestAccessDeniedSpike:
         assert count == 0
 
 
-# ── ANOM_006: Security group opened to internet ───────────────────────────────
+# ANOM_006: Security group opened to internet
 
 class TestSGOpened:
 
@@ -219,7 +219,7 @@ class TestSGOpened:
         assert count == 0
 
 
-# ── ANOM_007: API call spike ──────────────────────────────────────────────────
+# ANOM_007: API call spike
 
 class TestAPISpike:
 
@@ -236,7 +236,7 @@ class TestAPISpike:
         assert count == 0
 
 
-# ── ANOM_008: IAM created off-hours ───────────────────────────────────────────
+# ANOM_008: IAM created off-hours
 
 class TestOffHoursIAM:
 
@@ -262,7 +262,7 @@ class TestOffHoursIAM:
         assert count == 1
 
 
-# ── run_all orchestrator ──────────────────────────────────────────────────────
+# run_all orchestrator
 
 class TestRunAll:
 
