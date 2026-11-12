@@ -6,7 +6,7 @@
 **Final Project - Shamoon College of Engineering (SCE), Beer Sheva**
 In collaboration with the **National Cyber Directorate of Israel**
 
-**Team:** Diana Yakimov · Emil Abdumelikov
+**Team:** Diana Yakimov · Emil Abdumalikov
 **Supervisor:** Alona Kutsyy
 
 ---

@@ -2,7 +2,7 @@
 
 > Final Project - Shamoon College of Engineering (SCE), Beer Sheva
 > In collaboration with the National Cyber Directorate of Israel
-> Team: Diana Yakimov & Emil Abdumelikov | Supervisor: Ms. Alona Kutsyy
+> Team: Diana Yakimov & Emil Abdumalikov | Supervisor: Ms. Alona Kutsyy
 > Field: Software Engineering / Cloud Security
 
 This document contains far more text than will fit on the poster - pick and trim the
